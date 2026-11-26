@@ -1,6 +1,8 @@
 
 using api_kiralama.Models;
 using Microsoft.EntityFrameworkCore;
+using WhatsAppStarter.Data;
+
 namespace api_kiralama.Data;
 
 public class AppDbContext:DbContext
@@ -32,6 +34,10 @@ public class AppDbContext:DbContext
 
     public DbSet<EmlakPaylasimItem> EmlakPaylasimItems =>
         Set<EmlakPaylasimItem>();
+    
+    public DbSet<WhatsAppAccount> WhatsAppAccounts => Set<WhatsAppAccount>();
+    public DbSet<WhatsAppConversation> WhatsAppConversations => Set<WhatsAppConversation>();
+    public DbSet<WhatsAppMessage> WhatsAppMessages => Set<WhatsAppMessage>();
 
 
 
@@ -416,6 +422,6 @@ public class AppDbContext:DbContext
             .Property(x => x.KomisyonTutari)
             .HasPrecision(18, 2);
 
-
+        modelBuilder.ConfigureWhatsApp();
     }
 }

@@ -142,6 +142,8 @@ public class Program
         
         builder.Services.AddScoped<MuhasebeRepository>();
         builder.Services.AddScoped<MuhasebeService>();
+        
+        builder.Services.AddScoped<WhatsAppWebhookProcessor<AppDbContext>>();
 
 
 
