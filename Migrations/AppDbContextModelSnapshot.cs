@@ -811,6 +811,119 @@ namespace api_kiralama.Migrations
                     b.ToTable("Users");
                 });
 
+            modelBuilder.Entity("api_kiralama.Models.WhatsAppAccount", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("DisplayPhoneNumber")
+                        .HasMaxLength(40)
+                        .HasColumnType("varchar(40)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("PhoneNumberId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<string>("WabaId")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PhoneNumberId")
+                        .IsUnique();
+
+                    b.ToTable("WhatsAppAccounts");
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.WhatsAppConversation", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("CustomerName")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)");
+
+                    b.Property<string>("CustomerWaId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<DateTime>("LastMessageAtUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<long>("WhatsAppAccountId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WhatsAppAccountId", "CustomerWaId")
+                        .IsUnique();
+
+                    b.ToTable("WhatsAppConversations");
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.WhatsAppMessage", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("DeliveryStatus")
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)");
+
+                    b.Property<string>("Direction")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)");
+
+                    b.Property<string>("MediaId")
+                        .HasMaxLength(256)
+                        .HasColumnType("varchar(256)");
+
+                    b.Property<string>("MetaMessageId")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("varchar(256)");
+
+                    b.Property<DateTime>("SentAtUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Text")
+                        .HasColumnType("longtext");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)");
+
+                    b.Property<long>("WhatsAppConversationId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MetaMessageId")
+                        .IsUnique();
+
+                    b.HasIndex("WhatsAppConversationId");
+
+                    b.ToTable("WhatsAppMessages");
+                });
+
             modelBuilder.Entity("EmlakEmlakOzellik", b =>
                 {
                     b.HasOne("api_kiralama.Models.EmlakOzellik", null)
@@ -977,6 +1090,28 @@ namespace api_kiralama.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("api_kiralama.Models.WhatsAppConversation", b =>
+                {
+                    b.HasOne("api_kiralama.Models.WhatsAppAccount", "WhatsAppAccount")
+                        .WithMany()
+                        .HasForeignKey("WhatsAppAccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("WhatsAppAccount");
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.WhatsAppMessage", b =>
+                {
+                    b.HasOne("api_kiralama.Models.WhatsAppConversation", "Conversation")
+                        .WithMany("Messages")
+                        .HasForeignKey("WhatsAppConversationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Conversation");
+                });
+
             modelBuilder.Entity("api_kiralama.Models.AnasayfaBolum", b =>
                 {
                     b.Navigation("Emlaklar");
@@ -990,6 +1125,11 @@ namespace api_kiralama.Migrations
             modelBuilder.Entity("api_kiralama.Models.EmlakSahibi", b =>
                 {
                     b.Navigation("Emlaklar");
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.WhatsAppConversation", b =>
+                {
+                    b.Navigation("Messages");
                 });
 #pragma warning restore 612, 618
         }
