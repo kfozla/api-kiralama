@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.RateLimiting;
 
 using Amazon;
 using Amazon.S3;
+using api_kiralama.Hubs;
 
 namespace api_kiralama;
 
@@ -144,6 +145,12 @@ public class Program
         builder.Services.AddScoped<MuhasebeService>();
         
         builder.Services.AddScoped<WhatsAppWebhookProcessor<AppDbContext>>();
+        
+        builder.Services.AddHttpClient<WhatsAppMessagingService>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(20);
+        });
+        builder.Services.AddSignalR();
 
 
 
@@ -193,10 +200,14 @@ public class Program
         var jwtSettings = builder.Configuration.GetSection("Jwt");
         var secretKey = jwtSettings["Secret"];
 
+        
         builder.Services.AddAuthentication(options =>
             {
-                options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
-                options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+                options.DefaultAuthenticateScheme =
+                    JwtBearerDefaults.AuthenticationScheme;
+
+                options.DefaultChallengeScheme =
+                    JwtBearerDefaults.AuthenticationScheme;
             })
             .AddJwtBearer(options =>
             {
@@ -206,12 +217,39 @@ public class Program
                     ValidateAudience = true,
                     ValidateLifetime = true,
                     ValidateIssuerSigningKey = true,
+
                     ValidIssuer = jwtSettings["Issuer"],
                     ValidAudience = jwtSettings["Issuer"],
-                    IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secretKey)),
+
+                    IssuerSigningKey = new SymmetricSecurityKey(
+                        Encoding.UTF8.GetBytes(secretKey)),
+
                     ClockSkew = TimeSpan.Zero
                 };
+
+                // SignalR WebSocket bağlantısı için JWT desteği
+                options.Events = new JwtBearerEvents
+                {
+                    OnMessageReceived = context =>
+                    {
+                        var accessToken =
+                            context.Request.Query["access_token"];
+
+                        var path = context.HttpContext.Request.Path;
+
+                        // Query string'deki token'ı yalnızca
+                        // SignalR Hub endpoint'inde kabul et.
+                        if (!string.IsNullOrEmpty(accessToken) &&
+                            path.StartsWithSegments("/hubs/operations"))
+                        {
+                            context.Token = accessToken;
+                        }
+
+                        return Task.CompletedTask;
+                    }
+                };
             });
+
 
         builder.Services.AddDbContext<AppDbContext>(options =>
             options.UseMySql(
@@ -251,6 +289,7 @@ public class Program
 
 
         app.MapControllers();
+        app.MapHub<OperationsHub>("/hubs/operations");
 
 
         app.Run();

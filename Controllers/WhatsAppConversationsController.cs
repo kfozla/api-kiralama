@@ -1,0 +1,217 @@
+
+using api_kiralama.Data;
+using api_kiralama.Models;
+using api_kiralama.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+
+
+namespace api_kiralama.Controllers;
+
+[ApiController]
+[Authorize]
+[Route("api/whatsapp/conversations")]
+public sealed class WhatsAppConversationsController : ControllerBase
+{
+    private readonly AppDbContext _db;
+    private readonly WhatsAppMessagingService _messaging;
+    private readonly ILogger<WhatsAppConversationsController> _logger;
+
+    public WhatsAppConversationsController(
+        AppDbContext db,
+        WhatsAppMessagingService messaging,
+        ILogger<WhatsAppConversationsController> logger)
+    {
+        _db = db;
+        _messaging = messaging;
+        _logger = logger;
+    }
+
+    // GET /api/whatsapp/conversations
+    [HttpGet]
+    public async Task<IActionResult> GetConversations(
+        CancellationToken ct)
+    {
+        var conversations = await _db
+            .Set<WhatsAppConversation>()
+            .AsNoTracking()
+            .OrderByDescending(x => x.LastMessageAtUtc)
+            .Select(x => new
+            {
+                x.Id,
+                x.WhatsAppAccountId,
+                x.CustomerWaId,
+                x.CustomerName,
+                x.LastMessageAtUtc,
+                LastMessage = _db.Set<WhatsAppMessage>()
+                    .Where(m => m.WhatsAppConversationId == x.Id)
+                    .OrderByDescending(m => m.SentAtUtc)
+                    .ThenByDescending(m => m.Id)
+                    .Select(m => m.Text)
+                    .FirstOrDefault()
+            })
+            .Take(100)
+            .ToListAsync(ct);
+
+        return Ok(conversations);
+    }
+
+    // GET /api/whatsapp/conversations/1/messages
+    [HttpGet("{id:long}/messages")]
+    public async Task<IActionResult> GetMessages(
+        long id,
+        CancellationToken ct)
+    {
+        var exists = await _db
+            .Set<WhatsAppConversation>()
+            .AnyAsync(x => x.Id == id, ct);
+
+        if (!exists)
+            return NotFound();
+
+        var messages = await _db
+            .Set<WhatsAppMessage>()
+            .AsNoTracking()
+            .Where(x => x.WhatsAppConversationId == id)
+            .OrderByDescending(x => x.SentAtUtc)
+            .ThenByDescending(x => x.Id)
+            .Take(100)
+            .Select(x => new
+            {
+                x.Id,
+                x.MetaMessageId,
+                x.Direction,
+                x.Type,
+                x.Text,
+                x.DeliveryStatus,
+                x.SentAtUtc
+            })
+            .ToListAsync(ct);
+
+        messages.Reverse();
+
+        return Ok(messages);
+    }
+
+    public sealed record SendMessageRequest(string Text);
+
+    // POST /api/whatsapp/conversations/1/messages
+    [HttpPost("{id:long}/messages")]
+    public async Task<IActionResult> SendMessage(
+        long id,
+        [FromBody] SendMessageRequest request,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.Text))
+            return BadRequest("Message cannot be empty.");
+
+        var text = request.Text.Trim();
+
+        if (text.Length > 4096)
+            return BadRequest("Message is too long.");
+
+        var conversation = await _db
+            .Set<WhatsAppConversation>()
+            .Include(x => x.WhatsAppAccount)
+            .FirstOrDefaultAsync(x => x.Id == id, ct);
+
+        if (conversation == null)
+            return NotFound("Conversation not found.");
+
+        if (!conversation.WhatsAppAccount.IsActive)
+            return Conflict("WhatsApp account is inactive.");
+
+        // Serbest metin için son gelen müşteri mesajı
+        // üzerinden 24 saatlik pencereyi kontrol ediyoruz.
+        var lastInboundAt = await _db
+            .Set<WhatsAppMessage>()
+            .Where(x =>
+                x.WhatsAppConversationId == id &&
+                x.Direction == "Inbound")
+            .MaxAsync(
+                x => (DateTime?)x.SentAtUtc,
+                ct);
+
+        if (lastInboundAt == null ||
+            lastInboundAt.Value <= DateTime.UtcNow.AddHours(-24))
+        {
+            return Conflict(new
+            {
+                error = "Customer service window is closed.",
+                detail = "Use an approved WhatsApp template."
+            });
+        }
+
+        // Mesajı göndermeden önce pending olarak kaydediyoruz.
+        var message = new WhatsAppMessage
+        {
+            WhatsAppConversationId = conversation.Id,
+            Direction = "Outbound",
+            Type = "text",
+            Text = text,
+            SentAtUtc = DateTime.UtcNow,
+            DeliveryStatus = "pending"
+        };
+
+        _db.Set<WhatsAppMessage>().Add(message);
+        await _db.SaveChangesAsync(ct);
+
+        try
+        {
+            var metaMessageId = await _messaging.SendTextAsync(
+                phoneNumberId: conversation.WhatsAppAccount.PhoneNumberId,
+                recipientWaId: conversation.CustomerWaId,
+                messageText: text,
+                ct: ct);
+
+            message.MetaMessageId = metaMessageId;
+            message.DeliveryStatus = "accepted";
+
+            await _db.SaveChangesAsync(ct);
+
+            return Ok(new
+            {
+                message.Id,
+                message.MetaMessageId,
+                message.Direction,
+                message.Text,
+                message.DeliveryStatus,
+                message.SentAtUtc
+            });
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "WhatsApp send API failed for conversation {Id}",
+                id);
+
+            message.DeliveryStatus = "failed";
+            await _db.SaveChangesAsync(CancellationToken.None);
+
+            return StatusCode(502, new
+            {
+                error = "WhatsApp message could not be sent."
+            });
+        }
+        catch (Exception ex)
+        {
+            // Timeout veya belirsiz bir ağ hatasında Meta
+            // mesajı almış olabilir. Otomatik tekrar gönderme.
+            _logger.LogError(
+                ex,
+                "WhatsApp send result is uncertain for conversation {Id}",
+                id);
+
+            message.DeliveryStatus = "unknown";
+            await _db.SaveChangesAsync(CancellationToken.None);
+
+            return StatusCode(502, new
+            {
+                error = "WhatsApp send result is uncertain."
+            });
+        }
+    }
+}
