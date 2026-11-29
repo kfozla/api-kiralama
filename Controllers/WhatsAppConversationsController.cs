@@ -148,6 +148,7 @@ public sealed class WhatsAppConversationsController : ControllerBase
         var message = new WhatsAppMessage
         {
             WhatsAppConversationId = conversation.Id,
+            MetaMessageId = null, // YENİ
             Direction = "Outbound",
             Type = "text",
             Text = text,
