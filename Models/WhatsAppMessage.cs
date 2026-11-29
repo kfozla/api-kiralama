@@ -5,7 +5,7 @@ public class WhatsAppMessage
     public long Id { get; set; }
     public long WhatsAppConversationId { get; set; }
     public WhatsAppConversation Conversation { get; set; } = null!;
-    public string? MetaMessageId { get; set; } = string.Empty;
+    public string? MetaMessageId { get; set; } 
     public string Direction { get; set; } = "Inbound";
     public string Type { get; set; } = "text";
     public string? Text { get; set; }
