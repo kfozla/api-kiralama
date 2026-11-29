@@ -896,7 +896,6 @@ namespace api_kiralama.Migrations
                         .HasColumnType("varchar(256)");
 
                     b.Property<string>("MetaMessageId")
-                        .IsRequired()
                         .HasMaxLength(256)
                         .HasColumnType("varchar(256)");
 

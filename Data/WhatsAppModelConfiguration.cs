@@ -28,13 +28,21 @@ public static class WhatsAppModelConfiguration
         builder.Entity<WhatsAppMessage>(e =>
         {
             e.HasKey(x => x.Id);
-            e.Property(x => x.MetaMessageId).HasMaxLength(256).IsRequired();
+
+            e.Property(x => x.MetaMessageId)
+                .HasMaxLength(256)
+                .IsRequired(false); // DEĞİŞTİ
+
             e.Property(x => x.Type).HasMaxLength(32);
             e.Property(x => x.Direction).HasMaxLength(16);
             e.Property(x => x.DeliveryStatus).HasMaxLength(32);
             e.Property(x => x.MediaId).HasMaxLength(256);
+
             e.HasIndex(x => x.MetaMessageId).IsUnique();
-            e.HasOne(x => x.Conversation).WithMany(x => x.Messages).HasForeignKey(x => x.WhatsAppConversationId);
+
+            e.HasOne(x => x.Conversation)
+                .WithMany(x => x.Messages)
+                .HasForeignKey(x => x.WhatsAppConversationId);
         });
     }
 }
