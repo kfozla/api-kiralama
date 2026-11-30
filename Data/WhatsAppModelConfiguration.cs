@@ -43,6 +43,33 @@ public static class WhatsAppModelConfiguration
             e.HasOne(x => x.Conversation)
                 .WithMany(x => x.Messages)
                 .HasForeignKey(x => x.WhatsAppConversationId);
+            e.HasIndex(x => new
+                {
+                    x.WhatsAppConversationId,
+                    x.SentAtUtc,
+                    x.Id
+                })
+                .IsDescending(false, true, true)
+                .HasDatabaseName("IX_WAMessages_Conversation_SentAt_Id");
+
+            e.HasIndex(x => new
+                {
+                    x.WhatsAppConversationId,
+                    x.Direction,
+                    x.SentAtUtc
+                })
+                .IsDescending(false, false, true)
+                .HasDatabaseName("IX_WAMessages_Conversation_Direction_SentAt");
+        });
+        builder.Entity<WhatsAppConversation>(e =>
+        {
+            e.HasIndex(x => new
+                {
+                    x.LastMessageAtUtc,
+                    x.Id
+                })
+                .IsDescending(true, true)
+                .HasDatabaseName("IX_WAConversations_LastMessage_Id");
         });
     }
 }
