@@ -868,6 +868,10 @@ namespace api_kiralama.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("LastMessageAtUtc", "Id")
+                        .IsDescending()
+                        .HasDatabaseName("IX_WAConversations_LastMessage_Id");
+
                     b.HasIndex("WhatsAppAccountId", "CustomerWaId")
                         .IsUnique();
 
@@ -918,7 +922,13 @@ namespace api_kiralama.Migrations
                     b.HasIndex("MetaMessageId")
                         .IsUnique();
 
-                    b.HasIndex("WhatsAppConversationId");
+                    b.HasIndex("WhatsAppConversationId", "Direction", "SentAtUtc")
+                        .IsDescending(false, false, true)
+                        .HasDatabaseName("IX_WAMessages_Conversation_Direction_SentAt");
+
+                    b.HasIndex("WhatsAppConversationId", "SentAtUtc", "Id")
+                        .IsDescending(false, true, true)
+                        .HasDatabaseName("IX_WAMessages_Conversation_SentAt_Id");
 
                     b.ToTable("WhatsAppMessages");
                 });

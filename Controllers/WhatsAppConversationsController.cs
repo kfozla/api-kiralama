@@ -30,14 +30,37 @@ public sealed class WhatsAppConversationsController : ControllerBase
     }
 
     // GET /api/whatsapp/conversations
+   
     [HttpGet]
     public async Task<IActionResult> GetConversations(
-        CancellationToken ct)
+        [FromQuery] int limit = 30,
+        [FromQuery] DateTime? beforeAt = null,
+        [FromQuery] long? beforeId = null,
+        CancellationToken ct = default)
     {
-        var conversations = await _db
-            .Set<WhatsAppConversation>()
+        limit = Math.Clamp(limit, 1, 50);
+
+        if (beforeAt.HasValue != beforeId.HasValue)
+            return BadRequest("Invalid pagination cursor.");
+
+        var query = _db.Set<WhatsAppConversation>()
             .AsNoTracking()
+            .AsQueryable();
+
+        if (beforeAt.HasValue && beforeId.HasValue)
+        {
+            query = query.Where(x =>
+                x.LastMessageAtUtc < beforeAt.Value ||
+                (
+                    x.LastMessageAtUtc == beforeAt.Value &&
+                    x.Id < beforeId.Value
+                ));
+        }
+
+        var rows = await query
             .OrderByDescending(x => x.LastMessageAtUtc)
+            .ThenByDescending(x => x.Id)
+            .Take(limit + 1)
             .Select(x => new
             {
                 x.Id,
@@ -45,6 +68,7 @@ public sealed class WhatsAppConversationsController : ControllerBase
                 x.CustomerWaId,
                 x.CustomerName,
                 x.LastMessageAtUtc,
+
                 LastMessage = _db.Set<WhatsAppMessage>()
                     .Where(m => m.WhatsAppConversationId == x.Id)
                     .OrderByDescending(m => m.SentAtUtc)
@@ -52,32 +76,67 @@ public sealed class WhatsAppConversationsController : ControllerBase
                     .Select(m => m.Text)
                     .FirstOrDefault()
             })
-            .Take(100)
             .ToListAsync(ct);
 
-        return Ok(conversations);
+        bool hasMore = rows.Count > limit;
+
+        var items = rows.Take(limit).ToList();
+        var last = items.LastOrDefault();
+
+        return Ok(new
+        {
+            items,
+            hasMore,
+            nextCursor = hasMore && last != null
+                ? new
+                {
+                    beforeAt = last.LastMessageAtUtc,
+                    beforeId = last.Id
+                }
+                : null
+        });
     }
 
-    // GET /api/whatsapp/conversations/1/messages
+
+   
     [HttpGet("{id:long}/messages")]
     public async Task<IActionResult> GetMessages(
         long id,
-        CancellationToken ct)
+        [FromQuery] int limit = 30,
+        [FromQuery] DateTime? beforeAt = null,
+        [FromQuery] long? beforeId = null,
+        CancellationToken ct = default)
     {
+        limit = Math.Clamp(limit, 1, 50);
+
+        if (beforeAt.HasValue != beforeId.HasValue)
+            return BadRequest("Invalid pagination cursor.");
+
         var exists = await _db
             .Set<WhatsAppConversation>()
             .AnyAsync(x => x.Id == id, ct);
 
         if (!exists)
-            return NotFound();
+            return NotFound("Conversation not found.");
 
-        var messages = await _db
-            .Set<WhatsAppMessage>()
+        var query = _db.Set<WhatsAppMessage>()
             .AsNoTracking()
-            .Where(x => x.WhatsAppConversationId == id)
+            .Where(x => x.WhatsAppConversationId == id);
+
+        if (beforeAt.HasValue && beforeId.HasValue)
+        {
+            query = query.Where(x =>
+                x.SentAtUtc < beforeAt.Value ||
+                (
+                    x.SentAtUtc == beforeAt.Value &&
+                    x.Id < beforeId.Value
+                ));
+        }
+
+        var rows = await query
             .OrderByDescending(x => x.SentAtUtc)
             .ThenByDescending(x => x.Id)
-            .Take(100)
+            .Take(limit + 1)
             .Select(x => new
             {
                 x.Id,
@@ -90,10 +149,30 @@ public sealed class WhatsAppConversationsController : ControllerBase
             })
             .ToListAsync(ct);
 
-        messages.Reverse();
+        bool hasMore = rows.Count > limit;
 
-        return Ok(messages);
+        var items = rows.Take(limit).ToList();
+
+        // DESC sonucunun en eski kaydı cursor olacak.
+        var oldest = items.LastOrDefault();
+
+        // Frontend'e kronolojik sırayla gönder.
+        items.Reverse();
+
+        return Ok(new
+        {
+            items,
+            hasMore,
+            nextCursor = hasMore && oldest != null
+                ? new
+                {
+                    beforeAt = oldest.SentAtUtc,
+                    beforeId = oldest.Id
+                }
+                : null
+        });
     }
+
 
     public sealed record SendMessageRequest(string Text);
 
