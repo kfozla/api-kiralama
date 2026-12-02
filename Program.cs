@@ -168,12 +168,14 @@ public class Program
                     "/var/lib/goksoft/dataprotection-keys"));
 
         builder.Services.AddScoped<InstagramTokenProtector>();
+        builder.Services.AddScoped<InstagramAccountTokenService>();
 
         builder.Services.AddHttpClient<InstagramOAuthService>(
             client =>
             {
                 client.Timeout = TimeSpan.FromSeconds(30);
             });
+        
 
 
 

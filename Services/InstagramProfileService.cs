@@ -1,6 +1,7 @@
 
 using System.Net.Http.Headers;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using api_kiralama.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,17 +12,20 @@ public sealed class InstagramProfileService
     private readonly HttpClient _http;
     private readonly AppDbContext _db;
     private readonly IConfiguration _config;
+    private readonly InstagramAccountTokenService _tokenService;
     private readonly ILogger<InstagramProfileService> _logger;
 
     public InstagramProfileService(
         HttpClient http,
         AppDbContext db,
         IConfiguration config,
+        InstagramAccountTokenService tokenService,
         ILogger<InstagramProfileService> logger)
     {
         _http = http;
         _db = db;
         _config = config;
+        _tokenService = tokenService;
         _logger = logger;
     }
 
@@ -41,7 +45,7 @@ public sealed class InstagramProfileService
 
         var now = DateTime.UtcNow;
 
-        // Profil zaten yeniyse tekrar Meta'ya gitme.
+        // Profil zaten guncelse tekrar Meta'ya gitme.
         if (!force &&
             conversation.ProfileLastSyncedAtUtc.HasValue &&
             conversation.ProfileLastSyncedAtUtc.Value >
@@ -52,38 +56,40 @@ public sealed class InstagramProfileService
             return true;
         }
 
-        var accessToken = _config["Instagram:AccessToken"];
         var version =
             _config["Instagram:GraphVersion"] ?? "v27.0";
 
-        if (string.IsNullOrWhiteSpace(accessToken))
+        if (!Regex.IsMatch(version, @"^v\d+\.\d+$"))
         {
-            _logger.LogWarning(
-                "Instagram AccessToken is not configured.");
-
+            _logger.LogError(
+                "Invalid Instagram GraphVersion.");
             return false;
         }
 
-        // Mevcut sistemde IGSID sayısal bir string.
         var customerId = conversation.CustomerInstagramId;
 
         if (string.IsNullOrWhiteSpace(customerId) ||
             !customerId.All(char.IsAsciiDigit))
         {
             _logger.LogWarning(
-                "Invalid Instagram customer ID in conversation {Id}",
+                "Invalid Instagram customer ID. ConversationId={Id}",
                 conversationId);
-
             return false;
         }
 
-        // Hatalı konfigürasyonla farklı host'a token gönderme.
-        if (!System.Text.RegularExpressions.Regex.IsMatch(
-                version, @"^v\d+\.\d+$"))
-        {
-            _logger.LogError(
-                "Invalid Instagram GraphVersion configuration.");
+        // Conversation.InstagramAccountId'in
+        // InstagramAccounts.Id FK'si oldugu varsayiliyor.
+        var businessInstagramId = await _db.InstagramAccounts
+            .AsNoTracking()
+            .Where(x => x.Id == conversation.InstagramAccountId)
+            .Select(x => x.InstagramUserId)
+            .FirstOrDefaultAsync(ct);
 
+        if (string.IsNullOrWhiteSpace(businessInstagramId))
+        {
+            _logger.LogWarning(
+                "Instagram business account not found. ConversationId={Id}",
+                conversationId);
             return false;
         }
 
@@ -91,7 +97,7 @@ public sealed class InstagramProfileService
             $"https://graph.facebook.com/{version}/{customerId}" +
             "?fields=id,username,name,profile_pic";
 
-        // Profile sorgusu webhook'u uzun süre bekletmesin.
+        // Profil istegi webhook'u uzun sure bekletmesin.
         using var timeoutCts =
             CancellationTokenSource.CreateLinkedTokenSource(ct);
 
@@ -99,6 +105,11 @@ public sealed class InstagramProfileService
 
         try
         {
+            // OAuth ile kaydedilen business SUAT token'i.
+            var accessToken = await _tokenService.GetTokenAsync(
+                businessInstagramId,
+                timeoutCts.Token);
+
             using var request = new HttpRequestMessage(
                 HttpMethod.Get,
                 url);
@@ -118,7 +129,6 @@ public sealed class InstagramProfileService
                     "Instagram profile request failed. HTTP={Status}, ConversationId={Id}",
                     (int)response.StatusCode,
                     conversationId);
-
                 return false;
             }
 
@@ -134,13 +144,12 @@ public sealed class InstagramProfileService
 
             var returnedId = ReadString(root, "id");
 
-            // Yanlış kullanıcının profilini kaydetme.
+            // Yanlis kullanicinin profilini kaydetme.
             if (returnedId != customerId)
             {
                 _logger.LogWarning(
                     "Instagram profile ID mismatch. ConversationId={Id}",
                     conversationId);
-
                 return false;
             }
 
@@ -154,17 +163,14 @@ public sealed class InstagramProfileService
                 _logger.LogWarning(
                     "Instagram profile has no username or name. ConversationId={Id}",
                     conversationId);
-
                 return false;
             }
 
-            // Meta'nın alan uzunluklarından büyük değerleri
-            // doğrudan DB'ye kaydetme.
             username = Limit(username, 150);
             name = Limit(name, 200);
             profilePic = Limit(profilePic, 2048);
 
-            // Profil fotoğrafı yalnızca HTTPS olmalı.
+            // Profil fotografi yalnizca HTTPS olmali.
             if (!string.IsNullOrWhiteSpace(profilePic) &&
                 (!Uri.TryCreate(
                     profilePic,
@@ -175,7 +181,6 @@ public sealed class InstagramProfileService
                 profilePic = null;
             }
 
-            // Tüm güncellemeyi tek SQL UPDATE ile yap.
             await _db.InstagramConversations
                 .Where(x => x.Id == conversationId)
                 .ExecuteUpdateAsync(
@@ -206,7 +211,6 @@ public sealed class InstagramProfileService
             _logger.LogWarning(
                 "Instagram profile request timed out. ConversationId={Id}",
                 conversationId);
-
             return false;
         }
         catch (OperationCanceledException)
@@ -216,13 +220,11 @@ public sealed class InstagramProfileService
         }
         catch (Exception ex)
         {
-            // Profil servisi hata verdi diye webhook
-            // mesaj kaydı başarısız sayılmasın.
+            // Profil hatasi webhook mesaj kaydini bozmasin.
             _logger.LogWarning(
                 ex,
                 "Instagram profile sync failed. ConversationId={Id}",
                 conversationId);
-
             return false;
         }
     }
