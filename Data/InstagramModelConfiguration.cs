@@ -53,11 +53,17 @@ public static class InstagramModelConfiguration
             .HasDatabaseName("IX_IGConversations_LastMessage_Id");
         });
 
+        
         builder.Entity<InstagramMessage>(e =>
         {
             e.HasKey(x => x.Id);
 
             e.Property(x => x.MetaMessageId)
+                .HasMaxLength(256)
+                .IsRequired(false);
+
+            // Instagram echo webhook mesaj ID'si
+            e.Property(x => x.EchoMetaMessageId)
                 .HasMaxLength(256)
                 .IsRequired(false);
 
@@ -73,18 +79,23 @@ public static class InstagramModelConfiguration
             e.HasIndex(x => x.MetaMessageId)
                 .IsUnique();
 
+            // Echo mesajlarının tekrar kaydedilmesini engeller
+            e.HasIndex(x => x.EchoMetaMessageId)
+                .IsUnique();
+
             e.HasOne(x => x.Conversation)
                 .WithMany(x => x.Messages)
                 .HasForeignKey(x => x.InstagramConversationId);
 
             e.HasIndex(x => new
-            {
-                x.InstagramConversationId,
-                x.SentAtUtc,
-                x.Id
-            })
-            .IsDescending(false, true, true)
-            .HasDatabaseName("IX_IGMessages_Conversation_SentAt_Id");
+                {
+                    x.InstagramConversationId,
+                    x.SentAtUtc,
+                    x.Id
+                })
+                .IsDescending(false, true, true)
+                .HasDatabaseName("IX_IGMessages_Conversation_SentAt_Id");
         });
+
     }
 }
