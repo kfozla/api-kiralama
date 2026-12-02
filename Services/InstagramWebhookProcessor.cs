@@ -220,8 +220,6 @@ public sealed class InstagramWebhookProcessor
 
                             if (updated == 1)
                             {
-                                // Conversation zamanı DB'de
-                                // atomik olarak güncelleniyor.
                                 await _db.InstagramConversations
                                     .Where(x =>
                                         x.Id == conversation.Id &&
@@ -232,9 +230,10 @@ public sealed class InstagramWebhookProcessor
                                             sentAtUtc),
                                         ct);
 
-                                _logger.LogInformation(
-                                    "Instagram echo matched existing outbound. MessageId={MessageId}",
-                                    existingId);
+                                // Echo eşleşse bile profil kontrolü yap.
+                                await _profiles.SyncAsync(
+                                    conversation.Id,
+                                    ct: ct);
 
                                 await NotifyAsync(
                                     conversation.Id,
@@ -335,12 +334,11 @@ public sealed class InstagramWebhookProcessor
                     newMessage.Id);
 
 // Profil sorgusu, mesaj DB'ye kaydedildikten sonra.
-                if (!isEcho)
-                {
-                    await _profiles.SyncAsync(
-                        conversation.Id,
-                        ct: ct);
-                }
+                
+                await _profiles.SyncAsync(
+                    conversation.Id,
+                    ct: ct);
+                
 
                 await NotifyAsync(
                     conversation.Id,
