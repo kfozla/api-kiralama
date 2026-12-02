@@ -150,6 +150,8 @@ public class Program
         {
             client.Timeout = TimeSpan.FromSeconds(20);
         });
+        
+        builder.Services.AddScoped<InstagramWebhookProcessor>();
         builder.Services.AddSignalR();
 
 

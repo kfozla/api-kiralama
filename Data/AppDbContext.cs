@@ -38,6 +38,10 @@ public class AppDbContext:DbContext
     public DbSet<WhatsAppAccount> WhatsAppAccounts => Set<WhatsAppAccount>();
     public DbSet<WhatsAppConversation> WhatsAppConversations => Set<WhatsAppConversation>();
     public DbSet<WhatsAppMessage> WhatsAppMessages => Set<WhatsAppMessage>();
+    
+    public DbSet<InstagramAccount> InstagramAccounts => Set<InstagramAccount>();
+    public DbSet<InstagramConversation> InstagramConversations => Set<InstagramConversation>();
+    public DbSet<InstagramMessage> InstagramMessages => Set<InstagramMessage>();
 
 
 
@@ -423,5 +427,6 @@ public class AppDbContext:DbContext
             .HasPrecision(18, 2);
 
         modelBuilder.ConfigureWhatsApp();
+        modelBuilder.ConfigureInstagram();
     }
 }
