@@ -46,7 +46,7 @@ public sealed class InstagramWebhookProcessor
             if (string.IsNullOrWhiteSpace(businessId))
                 continue;
 
-            // Hesabı doğrudan MySQL'den bul.
+            // Instagram hesabını DB'den bul.
             var account = await _db.InstagramAccounts
                 .AsNoTracking()
                 .FirstOrDefaultAsync(
@@ -75,14 +75,14 @@ public sealed class InstagramWebhookProcessor
 
                 var senderId = ReadNestedId(ev, "sender");
                 var recipientId = ReadNestedId(ev, "recipient");
-                var metaMessageId = ReadString(message, "mid");
+                var webhookMessageId = ReadString(message, "mid");
 
                 if (string.IsNullOrWhiteSpace(senderId) ||
                     string.IsNullOrWhiteSpace(recipientId) ||
-                    string.IsNullOrWhiteSpace(metaMessageId))
+                    string.IsNullOrWhiteSpace(webhookMessageId))
                     continue;
 
-                bool isEcho = ReadBool(message, "is_echo");
+                var isEcho = ReadBool(message, "is_echo");
 
                 var direction = isEcho
                     ? "Outbound"
@@ -95,29 +95,32 @@ public sealed class InstagramWebhookProcessor
                 if (customerId == businessId)
                     continue;
 
-                // Event'in doğru hesaba ait olduğunu doğrula.
                 if (isEcho && senderId != businessId)
                     continue;
 
                 if (!isEcho && recipientId != businessId)
                     continue;
 
-                // İlk duplicate kontrolü.
-                var exists = await _db.InstagramMessages
+                // Meta aynı webhook event'ini tekrar gönderebilir.
+                // API ID ve Echo ID ayrı kontrol ediliyor.
+                var alreadyProcessed = await _db.InstagramMessages
                     .AsNoTracking()
                     .AnyAsync(
-                        x => x.MetaMessageId == metaMessageId,
+                        x => x.MetaMessageId == webhookMessageId ||
+                             x.EchoMetaMessageId == webhookMessageId,
                         ct);
 
-                if (exists)
+                if (alreadyProcessed)
                     continue;
 
-                // Konuşmayı bul.
                 var conversation = await _db.InstagramConversations
                     .FirstOrDefaultAsync(
                         x => x.InstagramAccountId == account.Id &&
                              x.CustomerInstagramId == customerId,
                         ct);
+
+                var timestamp = ReadInt64(ev, "timestamp");
+                var sentAtUtc = ParseTimestamp(timestamp);
 
                 if (conversation == null)
                 {
@@ -125,28 +128,10 @@ public sealed class InstagramWebhookProcessor
                     {
                         InstagramAccountId = account.Id,
                         CustomerInstagramId = customerId,
-                        LastMessageAtUtc = DateTime.UtcNow
+                        LastMessageAtUtc = sentAtUtc
                     };
 
                     _db.InstagramConversations.Add(conversation);
-                }
-
-                // Meta timestamp Unix milliseconds.
-                var timestamp = ReadInt64(ev, "timestamp");
-
-                DateTime sentAtUtc;
-
-                try
-                {
-                    sentAtUtc = timestamp.HasValue
-                        ? DateTimeOffset
-                            .FromUnixTimeMilliseconds(timestamp.Value)
-                            .UtcDateTime
-                        : DateTime.UtcNow;
-                }
-                catch (ArgumentOutOfRangeException)
-                {
-                    sentAtUtc = DateTime.UtcNow;
                 }
 
                 var text = ReadString(message, "text");
@@ -173,56 +158,171 @@ public sealed class InstagramWebhookProcessor
                     type = "unknown";
                 }
 
+                // =========================================
+                // OUTBOUND ECHO EŞLEŞTİRME
+                // =========================================
+
+                if (isEcho &&
+                    type == "text" &&
+                    !string.IsNullOrEmpty(text) &&
+                    conversation.Id != 0)
+                {
+                    var fromTime = sentAtUtc.AddSeconds(-60);
+                    var toTime = sentAtUtc.AddSeconds(60);
+
+                    // Yalnızca panelden gönderilmiş,
+                    // henüz echo ile eşleşmemiş kayıtları ara.
+                    var candidates = await _db.InstagramMessages
+                        .AsNoTracking()
+                        .Where(x =>
+                            x.InstagramConversationId == conversation.Id &&
+                            x.Direction == "Outbound" &&
+                            x.Type == "text" &&
+                            x.Text == text &&
+                            x.EchoMetaMessageId == null &&
+                            (x.DeliveryStatus == "pending" ||
+                             x.DeliveryStatus == "accepted") &&
+                            x.SentAtUtc >= fromTime &&
+                            x.SentAtUtc <= toTime)
+                        .OrderByDescending(x => x.SentAtUtc)
+                        .Take(2)
+                        .Select(x => x.Id)
+                        .ToListAsync(ct);
+
+                    // Birden fazla olası kayıt varsa
+                    // yanlış mesajı birleştirmiyoruz.
+                    if (candidates.Count == 1)
+                    {
+                        var existingId = candidates[0];
+
+                        try
+                        {
+                            // Atomik güncelleme:
+                            // Başka webhook aynı kaydı eşleştirmişse
+                            // ikinci güncelleme yapılmaz.
+                            var updated = await _db.InstagramMessages
+                                .Where(x =>
+                                    x.Id == existingId &&
+                                    x.EchoMetaMessageId == null &&
+                                    (x.DeliveryStatus == "pending" ||
+                                     x.DeliveryStatus == "accepted"))
+                                .ExecuteUpdateAsync(setters => setters
+                                    .SetProperty(
+                                        x => x.EchoMetaMessageId,
+                                        webhookMessageId)
+                                    .SetProperty(
+                                        x => x.DeliveryStatus,
+                                        "sent"),
+                                    ct);
+
+                            if (updated == 1)
+                            {
+                                // Conversation zamanı DB'de
+                                // atomik olarak güncelleniyor.
+                                await _db.InstagramConversations
+                                    .Where(x =>
+                                        x.Id == conversation.Id &&
+                                        x.LastMessageAtUtc < sentAtUtc)
+                                    .ExecuteUpdateAsync(
+                                        setters => setters.SetProperty(
+                                            x => x.LastMessageAtUtc,
+                                            sentAtUtc),
+                                        ct);
+
+                                _logger.LogInformation(
+                                    "Instagram echo matched existing outbound. MessageId={MessageId}",
+                                    existingId);
+
+                                await NotifyAsync(
+                                    conversation.Id,
+                                    existingId,
+                                    ct);
+
+                                continue;
+                            }
+                        }
+                        catch (MySqlException ex)
+                            when (ex.Number == 1062)
+                        {
+                            // Echo ID başka bir işlemde
+                            // zaten kullanılmış olabilir.
+                            var duplicate = await _db.InstagramMessages
+                                .AsNoTracking()
+                                .AnyAsync(
+                                    x => x.EchoMetaMessageId ==
+                                         webhookMessageId,
+                                    ct);
+
+                            if (duplicate)
+                                continue;
+
+                            throw;
+                        }
+                    }
+                }
+
+                // =========================================
+                // YENİ MESAJ
+                // =========================================
+
+                // Outbound echo için webhook ID'sini ayrı
+                // alanda saklıyoruz.
+                // Inbound için MetaMessageId kullanılıyor.
                 var newMessage = new InstagramMessage
                 {
                     Conversation = conversation,
-                    MetaMessageId = metaMessageId,
+
+                    MetaMessageId = isEcho
+                        ? null
+                        : webhookMessageId,
+
+                    EchoMetaMessageId = isEcho
+                        ? webhookMessageId
+                        : null,
+
                     Direction = direction,
                     Type = type,
                     Text = text,
-                    DeliveryStatus = isEcho ? "sent" : "received",
+
+                    DeliveryStatus = isEcho
+                        ? "sent"
+                        : "received",
+
                     SentAtUtc = sentAtUtc
                 };
 
                 _db.InstagramMessages.Add(newMessage);
 
                 if (conversation.LastMessageAtUtc < sentAtUtc)
-                {
                     conversation.LastMessageAtUtc = sentAtUtc;
-                }
 
                 try
                 {
-                    // Önce MySQL'e kaydet.
                     await _db.SaveChangesAsync(ct);
                 }
                 catch (DbUpdateException ex)
                     when (IsDuplicateKey(ex))
                 {
-                    // Aynı MetaMessageId başka bir işlem tarafından
-                    // kaydedilmiş olabilir.
-                    //
-                    // Başarısız SaveChanges sonrasında tracked
-                    // entity'leri temizliyoruz.
+                    // Retry / eşzamanlı webhook teslimi.
                     _db.ChangeTracker.Clear();
 
-                    var alreadySaved = await _db.InstagramMessages
+                    var duplicate = await _db.InstagramMessages
                         .AsNoTracking()
                         .AnyAsync(
-                            x => x.MetaMessageId == metaMessageId,
+                            x => x.MetaMessageId == webhookMessageId ||
+                                 x.EchoMetaMessageId == webhookMessageId,
                             ct);
 
-                    if (alreadySaved)
+                    if (duplicate)
                     {
                         _logger.LogInformation(
-                            "Duplicate Instagram message ignored. MetaMessageId={MetaMessageId}",
-                            metaMessageId);
-
+                            "Duplicate Instagram message ignored.");
                         continue;
                     }
 
-                    // UNIQUE hatası başka bir index'ten gelmişse
-                    // gerçek hatayı gizleme.
+                    // Farklı bir UNIQUE index çakışması:
+                    // Örn. aynı müşteri için conversation
+                    // eşzamanlı oluşturulmuş olabilir.
                     throw;
                 }
 
@@ -231,27 +331,37 @@ public sealed class InstagramWebhookProcessor
                     conversation.Id,
                     newMessage.Id);
 
-                // DB kaydından sonra SignalR bildirimi.
-                try
-                {
-                    await _hub.Clients.All.SendAsync(
-                        "InstagramChanged",
-                        new
-                        {
-                            conversationId = conversation.Id,
-                            messageId = newMessage.Id
-                        },
-                        cancellationToken: ct);
-                }
-                catch (Exception ex)
-                {
-                    // SignalR başarısız olsa da mesaj DB'ye
-                    // kaydedildi. Webhook'u yeniden işlettirmiyoruz.
-                    _logger.LogWarning(
-                        ex,
-                        "Instagram SignalR notification failed");
-                }
+                await NotifyAsync(
+                    conversation.Id,
+                    newMessage.Id,
+                    ct);
             }
+        }
+    }
+
+    private async Task NotifyAsync(
+        long conversationId,
+        long messageId,
+        CancellationToken ct)
+    {
+        try
+        {
+            await _hub.Clients.All.SendAsync(
+                "InstagramChanged",
+                new
+                {
+                    conversationId,
+                    messageId
+                },
+                cancellationToken: ct);
+        }
+        catch (Exception ex)
+        {
+            // Mesaj DB'de kayıtlı.
+            // SignalR hatası webhook'u başarısız yapmamalı.
+            _logger.LogWarning(
+                ex,
+                "Instagram SignalR notification failed");
         }
     }
 
@@ -263,6 +373,23 @@ public sealed class InstagramWebhookProcessor
         };
     }
 
+    private static DateTime ParseTimestamp(long? timestamp)
+    {
+        if (!timestamp.HasValue)
+            return DateTime.UtcNow;
+
+        try
+        {
+            return DateTimeOffset
+                .FromUnixTimeMilliseconds(timestamp.Value)
+                .UtcDateTime;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return DateTime.UtcNow;
+        }
+    }
+
     private static bool TryProperty(
         JsonElement element,
         string name,
@@ -270,9 +397,7 @@ public sealed class InstagramWebhookProcessor
     {
         if (element.ValueKind == JsonValueKind.Object &&
             element.TryGetProperty(name, out value))
-        {
             return true;
-        }
 
         value = default;
         return false;
@@ -319,15 +444,11 @@ public sealed class InstagramWebhookProcessor
 
         if (value.ValueKind == JsonValueKind.Number &&
             value.TryGetInt64(out var number))
-        {
             return number;
-        }
 
         if (value.ValueKind == JsonValueKind.String &&
             long.TryParse(value.GetString(), out var parsed))
-        {
             return parsed;
-        }
 
         return null;
     }

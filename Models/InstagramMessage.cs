@@ -8,6 +8,7 @@ public class InstagramMessage
     public InstagramConversation Conversation { get; set; } = null!;
 
     public string? MetaMessageId { get; set; }
+    public string? EchoMetaMessageId { get; set; }
 
     // Inbound / Outbound
     public string Direction { get; set; } = "Inbound";

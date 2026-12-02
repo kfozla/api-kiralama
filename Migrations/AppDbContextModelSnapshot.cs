@@ -628,6 +628,10 @@ namespace api_kiralama.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("varchar(16)");
 
+                    b.Property<string>("EchoMetaMessageId")
+                        .HasMaxLength(256)
+                        .HasColumnType("varchar(256)");
+
                     b.Property<long>("InstagramConversationId")
                         .HasColumnType("bigint");
 
@@ -647,6 +651,9 @@ namespace api_kiralama.Migrations
                         .HasColumnType("varchar(32)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("EchoMetaMessageId")
+                        .IsUnique();
 
                     b.HasIndex("MetaMessageId")
                         .IsUnique();
