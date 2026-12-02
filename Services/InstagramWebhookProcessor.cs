@@ -11,18 +11,15 @@ namespace api_kiralama.Services;
 public sealed class InstagramWebhookProcessor
 {
     private readonly AppDbContext _db;
-    private readonly IConfiguration _config;
     private readonly IHubContext<OperationsHub> _hub;
     private readonly ILogger<InstagramWebhookProcessor> _logger;
 
     public InstagramWebhookProcessor(
         AppDbContext db,
-        IConfiguration config,
         IHubContext<OperationsHub> hub,
         ILogger<InstagramWebhookProcessor> logger)
     {
         _db = db;
-        _config = config;
         _hub = hub;
         _logger = logger;
     }
@@ -41,23 +38,29 @@ public sealed class InstagramWebhookProcessor
             entries.ValueKind != JsonValueKind.Array)
             return;
 
-        var configuredAccountId = _config["Instagram:AccountId"];
-
-        if (string.IsNullOrWhiteSpace(configuredAccountId))
-        {
-            _logger.LogWarning(
-                "Instagram:AccountId is not configured");
-            return;
-        }
-
         foreach (var entry in entries.EnumerateArray())
         {
+            // Meta webhook'undaki Instagram Professional Account ID.
             var businessId = ReadString(entry, "id");
 
-            if (businessId != configuredAccountId)
+            if (string.IsNullOrWhiteSpace(businessId))
+                continue;
+
+            // Hesabı yalnızca veritabanından buluyoruz.
+            // Environment variable kontrolü artık yok.
+            var account = await _db.InstagramAccounts
+                .AsNoTracking()
+                .FirstOrDefaultAsync(
+                    x => x.InstagramUserId == businessId &&
+                         x.IsActive,
+                    ct);
+
+            if (account == null)
             {
                 _logger.LogWarning(
-                    "Ignoring webhook for unconfigured Instagram account");
+                    "Unknown or inactive Instagram account: {AccountId}",
+                    businessId);
+
                 continue;
             }
 
@@ -80,23 +83,28 @@ public sealed class InstagramWebhookProcessor
                     string.IsNullOrWhiteSpace(metaMessageId))
                     continue;
 
+                // Echo: işletme hesabının gönderdiği mesaj.
                 bool isEcho = ReadBool(message, "is_echo");
 
-                // Echo mesajlarda işletme hesabı gönderen taraftır.
-                var direction = isEcho ? "Outbound" : "Inbound";
+                var direction = isEcho
+                    ? "Outbound"
+                    : "Inbound";
 
-                var customerId = isEcho ? recipientId : senderId;
+                var customerId = isEcho
+                    ? recipientId
+                    : senderId;
 
                 if (customerId == businessId)
                     continue;
 
-                // Yanlış hesaba ait bir eventi işlemeyelim.
+                // Event gerçekten bu Instagram hesabına mı ait?
                 if (isEcho && senderId != businessId)
                     continue;
 
                 if (!isEcho && recipientId != businessId)
                     continue;
 
+                // Aynı Meta mesajını ikinci kez kaydetme.
                 var exists = await _db.InstagramMessages
                     .AnyAsync(
                         x => x.MetaMessageId == metaMessageId,
@@ -105,25 +113,14 @@ public sealed class InstagramWebhookProcessor
                 if (exists)
                     continue;
 
-                var account = await _db.InstagramAccounts
-                    .FirstOrDefaultAsync(
-                        x => x.InstagramUserId == businessId &&
-                             x.IsActive,
-                        ct);
-
-                if (account == null)
-                {
-                    _logger.LogWarning(
-                        "Configured Instagram account is not registered in database");
-                    continue;
-                }
-
+                // Müşterinin konuşmasını bul.
                 var conversation = await _db.InstagramConversations
                     .FirstOrDefaultAsync(
                         x => x.InstagramAccountId == account.Id &&
                              x.CustomerInstagramId == customerId,
                         ct);
 
+                // Yeni müşteri ise konuşma oluştur.
                 if (conversation == null)
                 {
                     conversation = new InstagramConversation
@@ -136,6 +133,7 @@ public sealed class InstagramWebhookProcessor
                     _db.InstagramConversations.Add(conversation);
                 }
 
+                // Meta timestamp: Unix milliseconds.
                 var timestamp = ReadInt64(ev, "timestamp");
 
                 DateTime sentAtUtc;
@@ -155,22 +153,30 @@ public sealed class InstagramWebhookProcessor
 
                 var text = ReadString(message, "text");
 
+                // Mesaj türünü belirle.
                 string type;
 
                 if (!string.IsNullOrEmpty(text))
-                    type = "text";
-                else if (TryProperty(message, "attachments", out var attachments) &&
-                         attachments.ValueKind == JsonValueKind.Array &&
-                         attachments.GetArrayLength() > 0)
                 {
-                    type = ReadString(attachments[0], "type") ?? "attachment";
+                    type = "text";
+                }
+                else if (
+                    TryProperty(message, "attachments", out var attachments) &&
+                    attachments.ValueKind == JsonValueKind.Array &&
+                    attachments.GetArrayLength() > 0)
+                {
+                    type = ReadString(attachments[0], "type")
+                           ?? "attachment";
 
                     if (type.Length > 32)
                         type = "attachment";
                 }
                 else
+                {
                     type = "unknown";
+                }
 
+                // Mesajı oluştur.
                 var newMessage = new InstagramMessage
                 {
                     Conversation = conversation,
@@ -184,9 +190,13 @@ public sealed class InstagramWebhookProcessor
 
                 _db.InstagramMessages.Add(newMessage);
 
+                // Konuşmanın son mesaj zamanını güncelle.
                 if (conversation.LastMessageAtUtc < sentAtUtc)
+                {
                     conversation.LastMessageAtUtc = sentAtUtc;
+                }
 
+                // Veritabanına kaydet.
                 await _db.SaveChangesAsync(ct);
 
                 _logger.LogInformation(
@@ -194,6 +204,7 @@ public sealed class InstagramWebhookProcessor
                     conversation.Id,
                     newMessage.Id);
 
+                // Operasyon Merkezi'ne SignalR bildirimi.
                 try
                 {
                     await _hub.Clients.All.SendAsync(
@@ -207,9 +218,8 @@ public sealed class InstagramWebhookProcessor
                 }
                 catch (Exception ex)
                 {
-                    // DB kaydını başarılı kabul ediyoruz.
-                    // SignalR hatası webhook'un tekrar işlenmesine
-                    // neden olmasın.
+                    // Mesaj DB'ye kaydedildiyse SignalR hatası
+                    // Meta webhook'unu başarısız yapmasın.
                     _logger.LogWarning(
                         ex,
                         "Instagram SignalR notification failed");
@@ -225,7 +235,9 @@ public sealed class InstagramWebhookProcessor
     {
         if (element.ValueKind == JsonValueKind.Object &&
             element.TryGetProperty(name, out value))
+        {
             return true;
+        }
 
         value = default;
         return false;
@@ -272,11 +284,15 @@ public sealed class InstagramWebhookProcessor
 
         if (value.ValueKind == JsonValueKind.Number &&
             value.TryGetInt64(out var number))
+        {
             return number;
+        }
 
         if (value.ValueKind == JsonValueKind.String &&
             long.TryParse(value.GetString(), out var parsed))
+        {
             return parsed;
+        }
 
         return null;
     }

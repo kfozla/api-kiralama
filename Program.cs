@@ -152,6 +152,11 @@ public class Program
         });
         
         builder.Services.AddScoped<InstagramWebhookProcessor>();
+        
+        builder.Services.AddHttpClient<InstagramMessagingService>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(20);
+        });
         builder.Services.AddSignalR();
 
 
