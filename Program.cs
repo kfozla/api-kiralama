@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Amazon;
 using Amazon.S3;
 using api_kiralama.Hubs;
+using Microsoft.AspNetCore.DataProtection;
 
 namespace api_kiralama;
 
@@ -159,6 +160,20 @@ public class Program
             client.Timeout = TimeSpan.FromSeconds(20);
         });
         builder.Services.AddSignalR();
+        
+        builder.Services.AddDataProtection()
+            .SetApplicationName("GoksoftInstagram")
+            .PersistKeysToFileSystem(
+                new DirectoryInfo(
+                    "/var/lib/goksoft/dataprotection-keys"));
+
+        builder.Services.AddScoped<InstagramTokenProtector>();
+
+        builder.Services.AddHttpClient<InstagramOAuthService>(
+            client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(30);
+            });
 
 
 

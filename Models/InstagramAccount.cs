@@ -8,6 +8,12 @@ public class InstagramAccount
     public string InstagramUserId { get; set; } = null!;
 
     public string? Username { get; set; }
+    
+    public string? AccessTokenEncrypted { get; set; }
+
+    public DateTime? TokenUpdatedAt { get; set; }
+
+    public DateTime? TokenExpiresAt { get; set; }
 
     public bool IsActive { get; set; } = true;
 
