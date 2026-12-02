@@ -105,6 +105,18 @@ public static class InstagramModelConfiguration
                 .IsDescending(false, true, true)
                 .HasDatabaseName("IX_IGMessages_Conversation_SentAt_Id");
         });
+        builder.Entity<InstagramOAuthState>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+
+            entity.HasIndex(x => x.StateHash)
+                .IsUnique();
+
+            entity.Property(x => x.StateHash)
+                .HasMaxLength(64)
+                .IsRequired();
+        });
+        
 
     }
 }
