@@ -33,6 +33,15 @@ public static class InstagramModelConfiguration
 
             e.Property(x => x.CustomerName)
                 .HasMaxLength(200);
+            
+            e.Property(x => x.CustomerUsername)
+                .HasMaxLength(150);
+
+            e.Property(x => x.CustomerProfilePictureUrl)
+                .HasMaxLength(2048);
+
+            e.Property(x => x.ProfileLastSyncedAtUtc)
+                .IsRequired(false);
 
             e.HasOne(x => x.InstagramAccount)
                 .WithMany(x => x.Conversations)

@@ -68,6 +68,8 @@ public sealed class InstagramConversationsController : ControllerBase
                 x.InstagramAccountId,
                 x.CustomerInstagramId,
                 x.CustomerName,
+                x.CustomerUsername,
+                x.CustomerProfilePictureUrl,
                 x.LastMessageAtUtc,
 
                 LastMessage = _db.Set<InstagramMessage>()
@@ -369,6 +371,49 @@ public sealed class InstagramConversationsController : ControllerBase
             });
         }
     }
+    
+// POST /api/instagram/conversations/sync-profiles
+    [HttpPost("sync-profiles")]
+    public async Task<IActionResult> SyncProfiles(
+        [FromServices] InstagramProfileService profiles,
+        [FromQuery] int limit = 20,
+        CancellationToken ct = default)
+    {
+        limit = Math.Clamp(limit, 1, 20);
+
+        var ids = await _db.InstagramConversations
+            .AsNoTracking()
+            .Where(x =>
+                x.ProfileLastSyncedAtUtc == null ||
+                x.ProfileLastSyncedAtUtc < DateTime.UtcNow.AddHours(-24))
+            .OrderBy(x => x.Id)
+            .Select(x => x.Id)
+            .Take(limit)
+            .ToListAsync(ct);
+
+        var success = 0;
+        var failed = 0;
+
+        foreach (var conversationId in ids)
+        {
+            var synced = await profiles.SyncAsync(
+                conversationId,
+                ct: ct);
+
+            if (synced)
+                success++;
+            else
+                failed++;
+        }
+
+        return Ok(new
+        {
+            processed = ids.Count,
+            success,
+            failed
+        });
+    }
+
 
     private async Task UpdateFailedSendStatusAsync(
         long messageId,

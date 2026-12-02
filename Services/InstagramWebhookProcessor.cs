@@ -14,14 +14,17 @@ public sealed class InstagramWebhookProcessor
     private readonly AppDbContext _db;
     private readonly IHubContext<OperationsHub> _hub;
     private readonly ILogger<InstagramWebhookProcessor> _logger;
+    private readonly InstagramProfileService _profiles;
 
     public InstagramWebhookProcessor(
         AppDbContext db,
         IHubContext<OperationsHub> hub,
+        InstagramProfileService profiles,
         ILogger<InstagramWebhookProcessor> logger)
     {
         _db = db;
         _hub = hub;
+        _profiles = profiles;
         _logger = logger;
     }
 
@@ -330,6 +333,14 @@ public sealed class InstagramWebhookProcessor
                     "Instagram message saved. ConversationId={ConversationId}, MessageId={MessageId}",
                     conversation.Id,
                     newMessage.Id);
+
+// Profil sorgusu, mesaj DB'ye kaydedildikten sonra.
+                if (!isEcho)
+                {
+                    await _profiles.SyncAsync(
+                        conversation.Id,
+                        ct: ct);
+                }
 
                 await NotifyAsync(
                     conversation.Id,

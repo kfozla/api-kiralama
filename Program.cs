@@ -152,6 +152,7 @@ public class Program
         });
         
         builder.Services.AddScoped<InstagramWebhookProcessor>();
+        builder.Services.AddHttpClient<InstagramProfileService>();
         
         builder.Services.AddHttpClient<InstagramMessagingService>(client =>
         {
