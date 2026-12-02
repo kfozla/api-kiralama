@@ -592,10 +592,21 @@ namespace api_kiralama.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("varchar(200)");
 
+                    b.Property<string>("CustomerProfilePictureUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("varchar(2048)");
+
+                    b.Property<string>("CustomerUsername")
+                        .HasMaxLength(150)
+                        .HasColumnType("varchar(150)");
+
                     b.Property<long>("InstagramAccountId")
                         .HasColumnType("bigint");
 
                     b.Property<DateTime>("LastMessageAtUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime?>("ProfileLastSyncedAtUtc")
                         .HasColumnType("datetime(6)");
 
                     b.HasKey("Id");

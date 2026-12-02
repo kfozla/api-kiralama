@@ -11,6 +11,12 @@ public class InstagramConversation
     public string CustomerInstagramId { get; set; } = null!;
 
     public string? CustomerName { get; set; }
+    
+    public string? CustomerUsername { get; set; }
+
+    public string? CustomerProfilePictureUrl { get; set; }
+
+    public DateTime? ProfileLastSyncedAtUtc { get; set; }
 
     public DateTime LastMessageAtUtc { get; set; }
 
