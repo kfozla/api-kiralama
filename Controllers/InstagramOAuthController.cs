@@ -77,8 +77,7 @@ public class InstagramOAuthController : ControllerBase
             .TrimEnd('/');
 
         string ResultUrl(string status) =>
-            $"{frontend}/settings/integrations" +
-            $"?instagram={status}";
+            $"{frontend}/ayarlar?tab=entegrasyonlar&instagram={status}";
 
         if (string.IsNullOrWhiteSpace(state))
             return BadRequest("OAuth state eksik.");
