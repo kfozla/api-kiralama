@@ -224,14 +224,65 @@ public sealed class InstagramConversationsController : ControllerBase
                 x => (DateTime?)x.SentAtUtc,
                 ct);
 
-        if (lastInboundAt == null ||
-            lastInboundAt.Value <= DateTime.UtcNow.AddHours(-24))
+        
+// Müşteri hiç mesaj atmadıysa normal DM başlatamayız.
+        if (lastInboundAt == null)
         {
             return Conflict(new
             {
-                error = "Customer service window is closed."
+                error = "Customer has not initiated a conversation."
             });
         }
+
+        var elapsed = DateTime.UtcNow - lastInboundAt.Value;
+
+        if (elapsed < TimeSpan.Zero)
+        {
+            return Conflict(new
+            {
+                error = "Invalid customer messaging timestamp."
+            });
+        }
+
+        bool useHumanAgent = false;
+
+        if (elapsed < TimeSpan.FromHours(24))
+        {
+            // Standart mesajlaşma.
+            useHumanAgent = false;
+        }
+        else if (elapsed < TimeSpan.FromDays(7))
+        {
+            // Meta'da Human Agent erişimi onaylanmış olmalı.
+            // Ayrıca mesaj gerçek bir insan tarafından yazılmalı.
+            var humanAgentEnabled =
+                string.Equals(
+                    HttpContext.RequestServices
+                        .GetRequiredService<IConfiguration>()
+                        ["Instagram:HumanAgentEnabled"],
+                    "true",
+                    StringComparison.OrdinalIgnoreCase);
+
+            if (!humanAgentEnabled)
+            {
+                return Conflict(new
+                {
+                    error = "Human Agent messaging is not enabled.",
+                    detail = "Meta Human Agent access must be approved first."
+                });
+            }
+
+            useHumanAgent = true;
+        }
+        else
+        {
+            return Conflict(new
+            {
+                error = "Customer service window is closed.",
+                detail = "Last inbound message is older than 7 days."
+            });
+        }
+
 
         // Meta gönderimi başlamadan önce pending kaydı.
         var message = new InstagramMessage
@@ -255,10 +306,11 @@ public sealed class InstagramConversationsController : ControllerBase
         {
             metaMessageId = await _messaging.SendTextAsync(
                 instagramAccountId:
-                    conversation.InstagramAccount.InstagramUserId,
+                conversation.InstagramAccount.InstagramUserId,
                 recipientInstagramId:
-                    conversation.CustomerInstagramId,
+                conversation.CustomerInstagramId,
                 messageText: text,
+                useHumanAgent: useHumanAgent,
                 ct: ct);
         }
         catch (HttpRequestException ex)
