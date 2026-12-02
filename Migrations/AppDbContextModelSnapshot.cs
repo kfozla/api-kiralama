@@ -544,6 +544,120 @@ namespace api_kiralama.Migrations
                     b.ToTable("EmlakSahipleri");
                 });
 
+            modelBuilder.Entity("api_kiralama.Models.InstagramAccount", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("InstagramUserId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("Username")
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("InstagramUserId")
+                        .IsUnique();
+
+                    b.ToTable("InstagramAccounts");
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.InstagramConversation", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("CustomerInstagramId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<string>("CustomerName")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)");
+
+                    b.Property<long>("InstagramAccountId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("LastMessageAtUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("InstagramAccountId", "CustomerInstagramId")
+                        .IsUnique();
+
+                    b.HasIndex("LastMessageAtUtc", "Id")
+                        .IsDescending()
+                        .HasDatabaseName("IX_IGConversations_LastMessage_Id");
+
+                    b.ToTable("InstagramConversations");
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.InstagramMessage", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("DeliveryStatus")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)");
+
+                    b.Property<string>("Direction")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)");
+
+                    b.Property<long>("InstagramConversationId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("MetaMessageId")
+                        .HasMaxLength(256)
+                        .HasColumnType("varchar(256)");
+
+                    b.Property<DateTime>("SentAtUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Text")
+                        .HasColumnType("longtext");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MetaMessageId")
+                        .IsUnique();
+
+                    b.HasIndex("InstagramConversationId", "SentAtUtc", "Id")
+                        .IsDescending(false, true, true)
+                        .HasDatabaseName("IX_IGMessages_Conversation_SentAt_Id");
+
+                    b.ToTable("InstagramMessages");
+                });
+
             modelBuilder.Entity("api_kiralama.Models.IsletmeAyarlari", b =>
                 {
                     b.Property<int>("Id")
@@ -1090,6 +1204,28 @@ namespace api_kiralama.Migrations
                     b.Navigation("EmlakPaylasim");
                 });
 
+            modelBuilder.Entity("api_kiralama.Models.InstagramConversation", b =>
+                {
+                    b.HasOne("api_kiralama.Models.InstagramAccount", "InstagramAccount")
+                        .WithMany("Conversations")
+                        .HasForeignKey("InstagramAccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("InstagramAccount");
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.InstagramMessage", b =>
+                {
+                    b.HasOne("api_kiralama.Models.InstagramConversation", "Conversation")
+                        .WithMany("Messages")
+                        .HasForeignKey("InstagramConversationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Conversation");
+                });
+
             modelBuilder.Entity("api_kiralama.Models.Rezervasyon", b =>
                 {
                     b.HasOne("api_kiralama.Models.Emlak", null)
@@ -1134,6 +1270,16 @@ namespace api_kiralama.Migrations
             modelBuilder.Entity("api_kiralama.Models.EmlakSahibi", b =>
                 {
                     b.Navigation("Emlaklar");
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.InstagramAccount", b =>
+                {
+                    b.Navigation("Conversations");
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.InstagramConversation", b =>
+                {
+                    b.Navigation("Messages");
                 });
 
             modelBuilder.Entity("api_kiralama.Models.WhatsAppConversation", b =>
