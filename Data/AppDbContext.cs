@@ -44,6 +44,8 @@ public class AppDbContext:DbContext
     public DbSet<InstagramMessage> InstagramMessages => Set<InstagramMessage>();
     public DbSet<InstagramOAuthState> InstagramOAuthStates
         => Set<InstagramOAuthState>();
+    public DbSet<WhatsAppOAuthState> WhatsAppOAuthStates
+        => Set<WhatsAppOAuthState>();
 
 
 
