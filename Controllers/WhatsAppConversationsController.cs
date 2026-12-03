@@ -18,15 +18,18 @@ public sealed class WhatsAppConversationsController : ControllerBase
     private readonly AppDbContext _db;
     private readonly WhatsAppMessagingService _messaging;
     private readonly ILogger<WhatsAppConversationsController> _logger;
+    private readonly IConfiguration _configuration;
 
     public WhatsAppConversationsController(
         AppDbContext db,
         WhatsAppMessagingService messaging,
-        ILogger<WhatsAppConversationsController> logger)
+        ILogger<WhatsAppConversationsController> logger,
+        IConfiguration configuration)
     {
         _db = db;
         _messaging = messaging;
         _logger = logger;
+        _configuration = configuration;
     }
 
     // GET /api/whatsapp/conversations
@@ -201,6 +204,25 @@ public sealed class WhatsAppConversationsController : ControllerBase
 
         if (!conversation.WhatsAppAccount.IsActive)
             return Conflict("WhatsApp account is inactive.");
+        
+        var account = conversation.WhatsAppAccount;
+
+        var hasOAuthToken =
+            !string.IsNullOrWhiteSpace(
+                account.AccessTokenEncrypted);
+
+        var isLegacyAccount =
+            account.PhoneNumberId ==
+            _configuration["WhatsApp:LegacyPhoneNumberId"];
+
+        if (!hasOAuthToken && !isLegacyAccount)
+        {
+            return Conflict(new
+            {
+                error = "WhatsApp account is not connected.",
+                detail = "Connect your WhatsApp account in Settings."
+            });
+        }
 
         // Serbest metin için son gelen müşteri mesajı
         // üzerinden 24 saatlik pencereyi kontrol ediyoruz.
