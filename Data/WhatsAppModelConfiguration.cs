@@ -71,5 +71,16 @@ public static class WhatsAppModelConfiguration
                 .IsDescending(true, true)
                 .HasDatabaseName("IX_WAConversations_LastMessage_Id");
         });
+        builder.Entity<WhatsAppOAuthState>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+
+            entity.HasIndex(x => x.StateHash)
+                .IsUnique();
+
+            entity.Property(x => x.StateHash)
+                .HasMaxLength(64)
+                .IsRequired();
+        });
     }
 }

@@ -987,6 +987,9 @@ namespace api_kiralama.Migrations
 
                     MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("Id"));
 
+                    b.Property<string>("AccessTokenEncrypted")
+                        .HasColumnType("longtext");
+
                     b.Property<string>("DisplayPhoneNumber")
                         .HasMaxLength(40)
                         .HasColumnType("varchar(40)");
@@ -998,6 +1001,12 @@ namespace api_kiralama.Migrations
                         .IsRequired()
                         .HasMaxLength(64)
                         .HasColumnType("varchar(64)");
+
+                    b.Property<DateTime?>("TokenExpiresAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime?>("TokenUpdatedAt")
+                        .HasColumnType("datetime(6)");
 
                     b.Property<string>("WabaId")
                         .HasMaxLength(64)
@@ -1099,6 +1108,33 @@ namespace api_kiralama.Migrations
                         .HasDatabaseName("IX_WAMessages_Conversation_SentAt_Id");
 
                     b.ToTable("WhatsAppMessages");
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.WhatsAppOAuthState", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime?>("ConsumedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("StateHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StateHash")
+                        .IsUnique();
+
+                    b.ToTable("WhatsAppOAuthStates");
                 });
 
             modelBuilder.Entity("EmlakEmlakOzellik", b =>

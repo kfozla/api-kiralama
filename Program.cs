@@ -151,6 +151,12 @@ public class Program
         {
             client.Timeout = TimeSpan.FromSeconds(20);
         });
+        builder.Services.AddScoped<WhatsAppTokenProtector>();
+        builder.Services.AddHttpClient<WhatsAppOAuthService>(
+            client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(30);
+            });
         
         builder.Services.AddScoped<InstagramWebhookProcessor>();
         builder.Services.AddHttpClient<InstagramProfileService>();
