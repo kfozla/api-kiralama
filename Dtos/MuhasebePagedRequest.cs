@@ -9,4 +9,7 @@ public class MuhasebePagedRequest
 
     public DateOnly? GirisTarihi { get; set; }
     public DateOnly? CikisTarihi { get; set; }
+    
+    public DateOnly? OnayTarihiBaslangic { get; set; }
+    public DateOnly? OnayTarihiBitis { get; set; }
 }

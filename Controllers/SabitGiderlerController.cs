@@ -113,17 +113,22 @@ public sealed class SabitGiderlerController : ControllerBase
         }
     }
 
-    // DELETE /api/muhasebe/sabit-giderler/1
-    // Silmek yerine gelecek aydan itibaren durdurur.
+    
+// DELETE /api/muhasebe/sabit-giderler/1
     [HttpDelete("{id:int}")]
-    public async Task<IActionResult> Stop(
+    public async Task<IActionResult> Delete(
         int id,
         CancellationToken ct)
     {
-        var stopped = await _service.StopAsync(id, ct);
+        var deleted = await _service.DeleteAsync(id, ct);
 
-        return stopped
-            ? NoContent()
-            : NotFound();
+        if (!deleted)
+            return NotFound(new
+            {
+                message = "Sabit gider bulunamadı."
+            });
+
+        return NoContent();
     }
+
 }

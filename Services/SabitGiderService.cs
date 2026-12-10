@@ -173,7 +173,8 @@ public sealed class SabitGiderService
         return Map(gider, MuhasebeTarihHelper.BuAy());
     }
 
-    public async Task<bool> StopAsync(
+    
+    public async Task<bool> DeleteAsync(
         int id,
         CancellationToken ct)
     {
@@ -183,18 +184,11 @@ public sealed class SabitGiderService
         if (gider == null)
             return false;
 
-        var stopMonth = MuhasebeTarihHelper.SonrakiAy();
+        _db.SabitGiderler.Remove(gider);
 
-        if (gider.BaslangicAyi > stopMonth)
-            stopMonth = gider.BaslangicAyi;
-
-        if (gider.BitisAyi == null ||
-            gider.BitisAyi > stopMonth)
-        {
-            gider.BitisAyi = stopMonth;
-            await _db.SaveChangesAsync(ct);
-        }
+        await _db.SaveChangesAsync(ct);
 
         return true;
     }
+
 }
