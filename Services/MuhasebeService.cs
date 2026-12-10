@@ -15,6 +15,20 @@ public class MuhasebeService
     public async Task<object> GetPagedAsync(
         MuhasebePagedRequest request)
     {
+        var baslangic =
+            request.OnayTarihiBaslangic ?? request.GirisTarihi;
+
+        var bitis =
+            request.OnayTarihiBitis ?? request.CikisTarihi;
+
+        if (baslangic.HasValue &&
+            bitis.HasValue &&
+            bitis.Value < baslangic.Value)
+        {
+            throw new ArgumentException(
+                "Onay tarihi bitişi başlangıçtan önce olamaz.");
+        }
+
         var (items, totalCount) =
             await _repository.GetPagedAsync(request);
 
