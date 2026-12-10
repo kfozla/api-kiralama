@@ -46,6 +46,11 @@ public class AppDbContext:DbContext
         => Set<InstagramOAuthState>();
     public DbSet<WhatsAppOAuthState> WhatsAppOAuthStates
         => Set<WhatsAppOAuthState>();
+    
+    public DbSet<Gider> Giderler { get; set; }
+    public DbSet<SabitGider> SabitGiderler { get; set; }
+    public DbSet<SabitGiderTutarGecmisi> SabitGiderTutarGecmisleri
+    { get; set; }
 
 
 
@@ -429,6 +434,80 @@ public class AppDbContext:DbContext
         modelBuilder.Entity<Rezervasyon>()
             .Property(x => x.KomisyonTutari)
             .HasPrecision(18, 2);
+        
+        
+        modelBuilder.Entity<Gider>(entity =>
+        {
+            entity.ToTable("Giderler");
+
+            entity.HasKey(x => x.Id);
+
+            entity.Property(x => x.Ad)
+                .IsRequired()
+                .HasMaxLength(200);
+
+            entity.Property(x => x.Kategori)
+                .IsRequired()
+                .HasMaxLength(100);
+
+            entity.Property(x => x.Aciklama)
+                .HasMaxLength(1000);
+
+            entity.Property(x => x.Tutar)
+                .HasPrecision(18, 2);
+
+            entity.HasIndex(x => x.Tarih);
+
+            entity.HasOne(x => x.Emlak)
+                .WithMany()
+                .HasForeignKey(x => x.EmlakId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<SabitGider>(entity =>
+        {
+            entity.ToTable("SabitGiderler");
+
+            entity.HasKey(x => x.Id);
+
+            entity.Property(x => x.Ad)
+                .IsRequired()
+                .HasMaxLength(200);
+
+            entity.Property(x => x.Kategori)
+                .IsRequired()
+                .HasMaxLength(100);
+
+            entity.Property(x => x.Aciklama)
+                .HasMaxLength(1000);
+
+            entity.HasIndex(x => new
+            {
+                x.BaslangicAyi,
+                x.BitisAyi
+            });
+        });
+
+        modelBuilder.Entity<SabitGiderTutarGecmisi>(entity =>
+        {
+            entity.ToTable("SabitGiderTutarGecmisleri");
+
+            entity.HasKey(x => x.Id);
+
+            entity.Property(x => x.Tutar)
+                .HasPrecision(18, 2);
+
+            entity.HasOne(x => x.SabitGider)
+                .WithMany(x => x.TutarGecmisi)
+                .HasForeignKey(x => x.SabitGiderId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(x => new
+            {
+                x.SabitGiderId,
+                x.GecerlilikAyi
+            }).IsUnique();
+        });
 
         modelBuilder.ConfigureWhatsApp();
         modelBuilder.ConfigureInstagram();

@@ -586,13 +586,25 @@ public async Task<bool> ChangeStatusAsync(
         }
     }
 
+    
     // 3. REZERVASYON TAMAMLANDI
     // Bloke kaydını koruyoruz; ek işlem yok.
 
+    var now = DateTime.UtcNow;
+
+    // Rezervasyon ilk kez onaylandığında
+    // komisyonun kazanıldığı zamanı kaydet.
+    if (durum == RezervasyonDurumu.Onaylandi &&
+        rezervasyon.OnayTarihiUtc == null)
+    {
+        rezervasyon.OnayTarihiUtc = now;
+    }
+
     rezervasyon.Durum = durum;
-    rezervasyon.UpdatedAt = DateTime.UtcNow;
+    rezervasyon.UpdatedAt = now;
 
     await _context.SaveChangesAsync();
+
 
     await transaction.CommitAsync();
 
