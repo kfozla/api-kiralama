@@ -32,4 +32,5 @@ public class Rezervasyon
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? OnayTarihiUtc { get; set; }
 }

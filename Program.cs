@@ -185,7 +185,9 @@ public class Program
                 client.Timeout = TimeSpan.FromSeconds(30);
             });
         
-
+        builder.Services.AddScoped<GiderService>();
+        builder.Services.AddScoped<SabitGiderService>();
+        builder.Services.AddScoped<KarZararService>();
 
 
 
