@@ -516,6 +516,7 @@ public class EmlakRepository
     }
 
     
+
 private async Task<PagedResponse<EmlakListResponse>>
     SearchShortStayGapsAsync(
         IQueryable<Emlak> query,
@@ -535,18 +536,7 @@ private async Task<PagedResponse<EmlakListResponse>>
     var page = Math.Max(1, request.Page);
     var pageSize = Math.Clamp(request.PageSize, 1, 100);
 
-    // ÖNEMLİ:
-    // EmlakBlokeTarih.BitisTarihi son kapalı günü
-    // ifade ediyorsa true olmalı.
-    //
-    // Örnek:
-    // 10-14 Mayıs bloke => 15 Mayıs çıkış/boş.
-    //
-    // Eğer veritabanında bitiş zaten çıkış günü
-    // olarak tutuluyorsa false yap.
-    const bool blokeBitisTarihiDahil = true;
-
-    // 1. Diğer filtrelerden geçen emlaklar
+    // 1. Diğer filtrelerden geçen villalar
     var candidates = await query
         .OrderBy(e => e.Id)
         .ToListAsync();
@@ -578,17 +568,15 @@ private async Task<PagedResponse<EmlakListResponse>>
         };
     }
 
-    // 2. Fiyat dönemleri
+    // 2. Fiyat dönemlerini al
     var priceMap = await LoadPricesAsync(
         ids,
         giris,
         cikis);
 
-    // 3. Rezervasyonlar
-    //
-    // Sınırdaki rezervasyonlar dahil.
-    // Örn: 15'te çıkan ve 17'de başlayan
-    // rezervasyonları da almalıyız.
+    // 3. Rezervasyonları al
+    // Bitiş tarihi çıkış günüdür (hariç).
+    // Arama sınırında biten/başlayan kayıtları da al.
     var reservations = await _context.Rezervasyonlar
         .AsNoTracking()
         .Where(r =>
@@ -604,23 +592,16 @@ private async Task<PagedResponse<EmlakListResponse>>
         })
         .ToListAsync();
 
-    // 4. Manuel + otomatik takvim blokeleri
+    // 4. Manuel ve otomatik blokeleri al
     //
-    // Bitiş dahil tutuluyorsa, arama başlangıcından
-    // bir gün önce biten blokeyi de almalıyız.
-    //
-    // Örn: 14'ünde biten bloke, 15'te boşalır.
-    var blokeSorguBaslangici =
-        blokeBitisTarihiDahil &&
-        giris > DateOnly.MinValue
-            ? giris.AddDays(-1)
-            : giris;
-
+    // ÖNEMLİ:
+    // BitisTarihi de çıkış/bitiş günüdür (hariç).
+    // AddDays(1) UYGULANMAZ.
     var blocks = await _context.EmlakBlokeTarihler
         .AsNoTracking()
         .Where(b =>
             ids.Contains(b.EmlakId) &&
-            b.BitisTarihi >= blokeSorguBaslangici &&
+            b.BitisTarihi >= giris &&
             b.BaslangicTarihi <= cikis)
         .Select(b => new
         {
@@ -630,10 +611,10 @@ private async Task<PagedResponse<EmlakListResponse>>
         })
         .ToListAsync();
 
-    // 5. Tüm dolu tarihleri ortak sözlükte topla
-    var occupiedByEmlak =
-        new Dictionary<int,
-            List<(DateOnly Start, DateOnly End)>>();
+    // 5. Tüm dolu aralıkları ortak listede birleştir
+    var occupiedByEmlak = new Dictionary<
+        int,
+        List<(DateOnly Start, DateOnly End)>>();
 
     void AddOccupied(
         int emlakId,
@@ -657,7 +638,6 @@ private async Task<PagedResponse<EmlakListResponse>>
         ranges.Add((start, end));
     }
 
-    // Rezervasyonlarda çıkış günü zaten hariç.
     foreach (var r in reservations)
     {
         AddOccupied(
@@ -666,27 +646,16 @@ private async Task<PagedResponse<EmlakListResponse>>
             r.End);
     }
 
-    // Bloke bitişlerini tek bir [başlangıç, bitiş)
-    // standardına dönüştür.
     foreach (var b in blocks)
     {
-        var normalizedEnd = b.End;
-
-        if (blokeBitisTarihiDahil)
-        {
-            if (normalizedEnd == DateOnly.MaxValue)
-                continue;
-
-            normalizedEnd = normalizedEnd.AddDays(1);
-        }
-
+        // Blokeler de [başlangıç, bitiş) formatında.
         AddOccupied(
             b.EmlakId,
             b.Start,
-            normalizedEnd);
+            b.End);
     }
 
-    // 6. Boşluk hesapla
+    // 6. Villa bazında boşlukları bul
     var matches = new List<(
         Emlak Emlak,
         List<KisaKonaklamaBoslukResponse> Bosluklar)>();
@@ -700,7 +669,6 @@ private async Task<PagedResponse<EmlakListResponse>>
             continue;
         }
 
-        // Fiyatı olmayan emlakları çıkar
         if (!priceMap.TryGetValue(
                 emlak.Id,
                 out var priceRanges))
@@ -708,7 +676,7 @@ private async Task<PagedResponse<EmlakListResponse>>
             continue;
         }
 
-        // Çakışan ve bitişik dolulukları birleştir
+        // Aynı veya bitişik dolu dönemleri birleştir
         var merged = new List<(
             DateOnly Start,
             DateOnly End)>();
@@ -746,7 +714,7 @@ private async Task<PagedResponse<EmlakListResponse>>
         var gaps =
             new List<KisaKonaklamaBoslukResponse>();
 
-        // Her iki dolu aralık arasındaki boşluğu bul
+        // İki dolu dönemin arasındaki TAM boşluğu bul
         for (var i = 0; i < merged.Count - 1; i++)
         {
             var gapStart = merged[i].End;
@@ -755,20 +723,21 @@ private async Task<PagedResponse<EmlakListResponse>>
             var nights =
                 gapEnd.DayNumber - gapStart.DayNumber;
 
-            // Pozitif ve seçilen gece sayısına eşit olmalı
+            // Yalnızca seçilen gece sayıları
             if (nights <= 0 ||
                 !requestedNights.Contains(nights))
             {
                 continue;
             }
 
-            // Boşluğun tamamı arama dönemi içinde olmalı
-            if (gapStart < giris || gapEnd > cikis)
+            // Boşluk tamamen arama aralığında olmalı
+            if (gapStart < giris ||
+                gapEnd > cikis)
             {
                 continue;
             }
 
-            // Boşluğun tüm gecelerinde fiyat bulunmalı
+            // Her gecenin fiyatı tanımlanmış olmalı
             if (!HasFullPriceCoverage(
                     gapStart,
                     gapEnd,
@@ -797,7 +766,7 @@ private async Task<PagedResponse<EmlakListResponse>>
         }
     }
 
-    // 7. Pagination
+    // 7. Villa bazlı pagination
     var totalCount = matches.Count;
 
     var rows = matches
@@ -807,7 +776,7 @@ private async Task<PagedResponse<EmlakListResponse>>
         .Take(pageSize)
         .ToList();
 
-    // 8. Mevcut DTO + kapak fotoğrafı dönüşümü
+    // 8. DTO ve fotoğraf dönüşümü
     return new PagedResponse<EmlakListResponse>
     {
         Items = await ToAdvancedListResponsesAsync(rows),
@@ -816,5 +785,6 @@ private async Task<PagedResponse<EmlakListResponse>>
         PageSize = pageSize
     };
 }
+
 
 }
