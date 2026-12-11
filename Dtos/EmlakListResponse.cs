@@ -27,4 +27,5 @@ public class EmlakListResponse
 
     
     public string? BelgeNo { get; set; }
+    public List<KisaKonaklamaBoslukResponse> Bosluklar { get; set; } = new();
 }
