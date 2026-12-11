@@ -195,6 +195,36 @@ public class EmlakController : ControllerBase
                 message = "Filtre değerleri geçersiz."
             });
         }
+        if (request.KisaKonaklamaGeceleri?.Count > 0)
+        {
+            if (!request.Giris.HasValue ||
+                !request.Cikis.HasValue)
+            {
+                return BadRequest(new
+                {
+                    message = "Boşluk araması için tarih aralığı zorunludur."
+                });
+            }
+
+            var nights = request.KisaKonaklamaGeceleri;
+
+            if (nights.Any(x => x < 2 || x > 4))
+            {
+                return BadRequest(new
+                {
+                    message = "Yalnızca 2, 3 veya 4 gece seçilebilir."
+                });
+            }
+
+            if (request.Cikis.Value.DayNumber -
+                request.Giris.Value.DayNumber > 366)
+            {
+                return BadRequest(new
+                {
+                    message = "Boşluk araması en fazla 366 günlük olabilir."
+                });
+            }
+        }
 
         var emlaklar = await _service.AdvancedSearchAsync(request);
 
