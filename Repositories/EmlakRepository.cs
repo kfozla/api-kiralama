@@ -515,129 +515,306 @@ public class EmlakRepository
         };
     }
 
-    private async Task<PagedResponse<EmlakListResponse>> SearchShortStayGapsAsync(
+    
+private async Task<PagedResponse<EmlakListResponse>>
+    SearchShortStayGapsAsync(
         IQueryable<Emlak> query,
         AdvancedSearchRequest request)
+{
+    var giris = request.Giris!.Value;
+    var cikis = request.Cikis!.Value;
+
+    if (cikis <= giris)
+        throw new ArgumentException(
+            "Çıkış tarihi giriş tarihinden sonra olmalıdır.");
+
+    var requestedNights = request.KisaKonaklamaGeceleri!
+        .Distinct()
+        .ToHashSet();
+
+    var page = Math.Max(1, request.Page);
+    var pageSize = Math.Clamp(request.PageSize, 1, 100);
+
+    // ÖNEMLİ:
+    // EmlakBlokeTarih.BitisTarihi son kapalı günü
+    // ifade ediyorsa true olmalı.
+    //
+    // Örnek:
+    // 10-14 Mayıs bloke => 15 Mayıs çıkış/boş.
+    //
+    // Eğer veritabanında bitiş zaten çıkış günü
+    // olarak tutuluyorsa false yap.
+    const bool blokeBitisTarihiDahil = true;
+
+    // 1. Diğer filtrelerden geçen emlaklar
+    var candidates = await query
+        .OrderBy(e => e.Id)
+        .ToListAsync();
+
+    if (request.HavuzKorunakTipi.HasValue)
     {
-        var giris = request.Giris!.Value;
-        var cikis = request.Cikis!.Value;
-        var requestedNights = request.KisaKonaklamaGeceleri!.ToHashSet();
-        var page = Math.Max(1, request.Page);
-        var pageSize = Math.Clamp(request.PageSize, 1, 100);
+        var korunakTipi = request.HavuzKorunakTipi.Value;
 
-        var candidates = await query.OrderBy(e => e.Id).ToListAsync();
-        if (request.HavuzKorunakTipi.HasValue)
-        {
-            var korunakTipi = request.HavuzKorunakTipi.Value;
-            candidates = candidates.Where(e => e.HavuzBilgileri != null &&
-                e.HavuzBilgileri.Any(h => h.HavuzKorunakTipi == korunakTipi)).ToList();
-        }
+        candidates = candidates
+            .Where(e =>
+                e.HavuzBilgileri != null &&
+                e.HavuzBilgileri.Any(h =>
+                    h.HavuzKorunakTipi == korunakTipi))
+            .ToList();
+    }
 
-        var ids = candidates.Select(e => e.Id).ToList();
-        if (ids.Count == 0)
-            return new PagedResponse<EmlakListResponse>
-            {
-                Items = new(), TotalCount = 0, Page = page, PageSize = pageSize
-            };
+    var ids = candidates
+        .Select(e => e.Id)
+        .ToList();
 
-        var priceMap = await LoadPricesAsync(ids, giris, cikis);
-
-        // Rezervasyonlar + tüm takvim blokeleri ortak doluluk kaynağı.
-        // Otomatik rezervasyon blokeleri ve rezervasyonlar çakışırsa birleştirilir.
-        var reservations = await _context.Rezervasyonlar.AsNoTracking()
-            .Where(r => ids.Contains(r.EmlakId) &&
-                        r.Durum != RezervasyonDurumu.IptalEdildi &&
-                        r.CikisTarihi > giris && r.GirisTarihi < cikis)
-            .Select(r => new { r.EmlakId, Start = r.GirisTarihi, End = r.CikisTarihi })
-            .ToListAsync();
-
-        var blocks = await _context.EmlakBlokeTarihler.AsNoTracking()
-            .Where(b => ids.Contains(b.EmlakId) &&
-                        b.BitisTarihi > giris && b.BaslangicTarihi < cikis)
-            .Select(b => new { b.EmlakId, Start = b.BaslangicTarihi, End = b.BitisTarihi })
-            .ToListAsync();
-
-        var occupiedByEmlak = new Dictionary<int, List<(DateOnly Start, DateOnly End)>>();
-        void AddOccupied(int id, DateOnly start, DateOnly end)
-        {
-            if (end <= start) return;
-            if (!occupiedByEmlak.TryGetValue(id, out var ranges))
-            {
-                ranges = new List<(DateOnly Start, DateOnly End)>();
-                occupiedByEmlak[id] = ranges;
-            }
-            ranges.Add((start, end));
-        }
-
-        foreach (var r in reservations) AddOccupied(r.EmlakId, r.Start, r.End);
-        foreach (var b in blocks) AddOccupied(b.EmlakId, b.Start, b.End);
-
-        var matches = new List<(Emlak Emlak, List<KisaKonaklamaBoslukResponse> Bosluklar)>();
-        foreach (var emlak in candidates)
-        {
-            if (!occupiedByEmlak.TryGetValue(emlak.Id, out var rawRanges))
-                continue;
-            if (!priceMap.TryGetValue(emlak.Id, out var priceRanges))
-                continue;
-
-            var merged = new List<(DateOnly Start, DateOnly End)>();
-            foreach (var range in rawRanges.OrderBy(x => x.Start).ThenBy(x => x.End))
-            {
-                if (merged.Count == 0)
-                {
-                    merged.Add(range);
-                    continue;
-                }
-                var lastIndex = merged.Count - 1;
-                var last = merged[lastIndex];
-                if (range.Start <= last.End)
-                    merged[lastIndex] = (last.Start, range.End > last.End ? range.End : last.End);
-                else
-                    merged.Add(range);
-            }
-
-            if (merged.Count < 2) continue;
-            var gaps = new List<KisaKonaklamaBoslukResponse>();
-            for (var i = 0; i < merged.Count - 1; i++)
-            {
-                var gapStart = merged[i].End;
-                var gapEnd = merged[i + 1].Start;
-                var nights = gapEnd.DayNumber - gapStart.DayNumber;
-
-                // İki dolu periyot arasındaki TAM boşluk arama sınırlarında olmalı.
-                if (gapStart < giris || gapEnd > cikis ||
-                    !requestedNights.Contains(nights)) continue;
-
-                // Boşluğun tamamına fiyat girilmiş olmalı.
-                if (!HasFullPriceCoverage(gapStart, gapEnd, priceRanges)) continue;
-
-                gaps.Add(new KisaKonaklamaBoslukResponse
-                {
-                    Giris = gapStart,
-                    Cikis = gapEnd,
-                    GeceSayisi = nights,
-                    NormalMinimumGece = emlak.MinimumKonaklamaSuresi,
-                    MinimumSureAltinda = nights < emlak.MinimumKonaklamaSuresi
-                });
-            }
-
-            if (gaps.Count > 0)
-                matches.Add((emlak, gaps));
-        }
-
-        var totalCount = matches.Count; // Villa sayısı, boşluk sayısı değil.
-        var rows = matches
-            .OrderBy(x => x.Bosluklar[0].Giris)
-            .ThenBy(x => x.Emlak.Id)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize).ToList();
-
+    if (ids.Count == 0)
+    {
         return new PagedResponse<EmlakListResponse>
         {
-            Items = await ToAdvancedListResponsesAsync(rows),
-            TotalCount = totalCount,
+            Items = new(),
+            TotalCount = 0,
             Page = page,
             PageSize = pageSize
         };
     }
+
+    // 2. Fiyat dönemleri
+    var priceMap = await LoadPricesAsync(
+        ids,
+        giris,
+        cikis);
+
+    // 3. Rezervasyonlar
+    //
+    // Sınırdaki rezervasyonlar dahil.
+    // Örn: 15'te çıkan ve 17'de başlayan
+    // rezervasyonları da almalıyız.
+    var reservations = await _context.Rezervasyonlar
+        .AsNoTracking()
+        .Where(r =>
+            ids.Contains(r.EmlakId) &&
+            r.Durum != RezervasyonDurumu.IptalEdildi &&
+            r.CikisTarihi >= giris &&
+            r.GirisTarihi <= cikis)
+        .Select(r => new
+        {
+            r.EmlakId,
+            Start = r.GirisTarihi,
+            End = r.CikisTarihi
+        })
+        .ToListAsync();
+
+    // 4. Manuel + otomatik takvim blokeleri
+    //
+    // Bitiş dahil tutuluyorsa, arama başlangıcından
+    // bir gün önce biten blokeyi de almalıyız.
+    //
+    // Örn: 14'ünde biten bloke, 15'te boşalır.
+    var blokeSorguBaslangici =
+        blokeBitisTarihiDahil &&
+        giris > DateOnly.MinValue
+            ? giris.AddDays(-1)
+            : giris;
+
+    var blocks = await _context.EmlakBlokeTarihler
+        .AsNoTracking()
+        .Where(b =>
+            ids.Contains(b.EmlakId) &&
+            b.BitisTarihi >= blokeSorguBaslangici &&
+            b.BaslangicTarihi <= cikis)
+        .Select(b => new
+        {
+            b.EmlakId,
+            Start = b.BaslangicTarihi,
+            End = b.BitisTarihi
+        })
+        .ToListAsync();
+
+    // 5. Tüm dolu tarihleri ortak sözlükte topla
+    var occupiedByEmlak =
+        new Dictionary<int,
+            List<(DateOnly Start, DateOnly End)>>();
+
+    void AddOccupied(
+        int emlakId,
+        DateOnly start,
+        DateOnly end)
+    {
+        if (end <= start)
+            return;
+
+        if (!occupiedByEmlak.TryGetValue(
+                emlakId,
+                out var ranges))
+        {
+            ranges = new List<(
+                DateOnly Start,
+                DateOnly End)>();
+
+            occupiedByEmlak[emlakId] = ranges;
+        }
+
+        ranges.Add((start, end));
+    }
+
+    // Rezervasyonlarda çıkış günü zaten hariç.
+    foreach (var r in reservations)
+    {
+        AddOccupied(
+            r.EmlakId,
+            r.Start,
+            r.End);
+    }
+
+    // Bloke bitişlerini tek bir [başlangıç, bitiş)
+    // standardına dönüştür.
+    foreach (var b in blocks)
+    {
+        var normalizedEnd = b.End;
+
+        if (blokeBitisTarihiDahil)
+        {
+            if (normalizedEnd == DateOnly.MaxValue)
+                continue;
+
+            normalizedEnd = normalizedEnd.AddDays(1);
+        }
+
+        AddOccupied(
+            b.EmlakId,
+            b.Start,
+            normalizedEnd);
+    }
+
+    // 6. Boşluk hesapla
+    var matches = new List<(
+        Emlak Emlak,
+        List<KisaKonaklamaBoslukResponse> Bosluklar)>();
+
+    foreach (var emlak in candidates)
+    {
+        if (!occupiedByEmlak.TryGetValue(
+                emlak.Id,
+                out var rawRanges))
+        {
+            continue;
+        }
+
+        // Fiyatı olmayan emlakları çıkar
+        if (!priceMap.TryGetValue(
+                emlak.Id,
+                out var priceRanges))
+        {
+            continue;
+        }
+
+        // Çakışan ve bitişik dolulukları birleştir
+        var merged = new List<(
+            DateOnly Start,
+            DateOnly End)>();
+
+        foreach (var range in rawRanges
+                     .OrderBy(x => x.Start)
+                     .ThenBy(x => x.End))
+        {
+            if (merged.Count == 0)
+            {
+                merged.Add(range);
+                continue;
+            }
+
+            var lastIndex = merged.Count - 1;
+            var last = merged[lastIndex];
+
+            if (range.Start <= last.End)
+            {
+                merged[lastIndex] = (
+                    last.Start,
+                    range.End > last.End
+                        ? range.End
+                        : last.End);
+            }
+            else
+            {
+                merged.Add(range);
+            }
+        }
+
+        if (merged.Count < 2)
+            continue;
+
+        var gaps =
+            new List<KisaKonaklamaBoslukResponse>();
+
+        // Her iki dolu aralık arasındaki boşluğu bul
+        for (var i = 0; i < merged.Count - 1; i++)
+        {
+            var gapStart = merged[i].End;
+            var gapEnd = merged[i + 1].Start;
+
+            var nights =
+                gapEnd.DayNumber - gapStart.DayNumber;
+
+            // Pozitif ve seçilen gece sayısına eşit olmalı
+            if (nights <= 0 ||
+                !requestedNights.Contains(nights))
+            {
+                continue;
+            }
+
+            // Boşluğun tamamı arama dönemi içinde olmalı
+            if (gapStart < giris || gapEnd > cikis)
+            {
+                continue;
+            }
+
+            // Boşluğun tüm gecelerinde fiyat bulunmalı
+            if (!HasFullPriceCoverage(
+                    gapStart,
+                    gapEnd,
+                    priceRanges))
+            {
+                continue;
+            }
+
+            gaps.Add(new KisaKonaklamaBoslukResponse
+            {
+                Giris = gapStart,
+                Cikis = gapEnd,
+                GeceSayisi = nights,
+
+                NormalMinimumGece =
+                    emlak.MinimumKonaklamaSuresi,
+
+                MinimumSureAltinda =
+                    nights < emlak.MinimumKonaklamaSuresi
+            });
+        }
+
+        if (gaps.Count > 0)
+        {
+            matches.Add((emlak, gaps));
+        }
+    }
+
+    // 7. Pagination
+    var totalCount = matches.Count;
+
+    var rows = matches
+        .OrderBy(x => x.Bosluklar.Min(b => b.Giris))
+        .ThenBy(x => x.Emlak.Id)
+        .Skip((page - 1) * pageSize)
+        .Take(pageSize)
+        .ToList();
+
+    // 8. Mevcut DTO + kapak fotoğrafı dönüşümü
+    return new PagedResponse<EmlakListResponse>
+    {
+        Items = await ToAdvancedListResponsesAsync(rows),
+        TotalCount = totalCount,
+        Page = page,
+        PageSize = pageSize
+    };
+}
+
 }
