@@ -172,19 +172,34 @@ public class RezervasyonService
             : 0m;
     }
 
+    
     private static int ValidateMinimumNights(
-        Emlak emlak, DateOnly giris, DateOnly cikis)
+        Emlak emlak,
+        DateOnly giris,
+        DateOnly cikis,
+        bool minimumSureIstisnasiOnaylandi = false)
     {
         int geceSayisi = cikis.DayNumber - giris.DayNumber;
-        if (geceSayisi < emlak.MinimumKonaklamaSuresi)
+
+        if (geceSayisi <= 0)
+        {
+            throw new ArgumentException(
+                "Çıkış tarihi giriş tarihinden sonra olmalıdır.");
+        }
+
+        if (geceSayisi < emlak.MinimumKonaklamaSuresi &&
+            !minimumSureIstisnasiOnaylandi)
         {
             throw new ArgumentException(
                 $"Bu emlak için minimum konaklama süresi " +
-                $"{emlak.MinimumKonaklamaSuresi} gecedir.");
+                $"{emlak.MinimumKonaklamaSuresi} gecedir. " +
+                $"Seçilen konaklama {geceSayisi} gecedir. " +
+                "Oluşturmak için ek onay gereklidir.");
         }
 
         return geceSayisi;
     }
+
 
     
 public async Task<Rezervasyon> AddAsync(RezervasyonRequest request)
@@ -206,7 +221,7 @@ public async Task<Rezervasyon> AddAsync(RezervasyonRequest request)
     int geceSayisi = ValidateMinimumNights(
         emlak,
         request.GirisTarihi,
-        request.CikisTarihi);
+        request.CikisTarihi, request.MinimumSureIstisnasiOnaylandi);
 
     if (request.KisiSayisi > emlak.Kapasite)
         throw new ArgumentException(
