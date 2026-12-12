@@ -24,4 +24,5 @@ public class RezervasyonRequest
 
     [Range(1, int.MaxValue)]
     public int KisiSayisi { get; set; }
+    public bool MinimumSureIstisnasiOnaylandi { get; set; } = false;
 }
