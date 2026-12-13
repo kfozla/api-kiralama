@@ -1,3 +1,5 @@
+using Microsoft.EntityFrameworkCore;
+
 namespace api_kiralama.Models;
 
 public class Rezervasyon
@@ -62,4 +64,13 @@ public class Rezervasyon
 
 // Temizlik ücreti tercihi
     public bool TemizlikUcretiAlinsin { get; set; } = true;
+    
+    public RezervasyonIndirimTipi GenelIndirimTipi { get; set; }
+        = RezervasyonIndirimTipi.Yok;
+
+    [Precision(18, 2)]
+    public decimal GenelIndirimDegeri { get; set; } = 0m;
+
+    [Precision(18, 2)]
+    public decimal GenelIndirimTutari { get; set; } = 0m;
 }

@@ -700,17 +700,18 @@ public async Task<bool> ChangeStatusAsync(
         MidpointRounding.AwayFromZero);
 }
 
-private sealed record RezervasyonFinansSonuc(
-    decimal BrutKonaklamaTutari,
-    decimal EvSahibiIndirimTutari,
-    decimal AcenteIndirimTutari,
-    decimal IndirimTutari,
-    decimal NetKonaklamaTutari,
-    decimal TemizlikUcreti,
-    decimal BazKomisyonTutari,
-    decimal NetKomisyonTutari,
-    decimal OnOdemeTutari
-);
+    private sealed record RezervasyonFinansSonuc(
+        decimal BrutKonaklamaTutari,
+        decimal GenelIndirimTutari,
+        decimal EvSahibiIndirimTutari,
+        decimal AcenteIndirimTutari,
+        decimal IndirimTutari,
+        decimal NetKonaklamaTutari,
+        decimal TemizlikUcreti,
+        decimal BazKomisyonTutari,
+        decimal NetKomisyonTutari,
+        decimal OnOdemeTutari
+    );
 
 private static decimal CalculateDiscount(
     RezervasyonIndirimTipi tip,
@@ -749,6 +750,7 @@ private static decimal CalculateDiscount(
     return RoundMoney(deger);
 }
 
+
 private static RezervasyonFinansSonuc CalculateFinancials(
     Emlak emlak,
     RezervasyonRequest request,
@@ -772,55 +774,110 @@ private static RezervasyonFinansSonuc CalculateFinancials(
         throw new InvalidOperationException(
             "Konaklama tutarı negatif olamaz.");
 
-    // İndirim öncesi acente komisyonu.
+    // İndirim öncesi komisyon
     decimal bazKomisyon = RoundMoney(
         brut * komisyonOrani / 100m);
 
-    // Ev sahibinin indirim öncesindeki payı.
-    decimal bazEvSahibiPayi = brut - bazKomisyon;
+    // Genel indirim ve özel indirimler
+    // aynı anda uygulanamaz.
+    bool genelSecildi =
+        request.GenelIndirimTipi !=
+        RezervasyonIndirimTipi.Yok;
 
-    // Ev sahibi indirimi yüzdesi: BRÜT konaklama üzerinden.
+    bool ozelSecildi =
+        request.EvSahibiIndirimTipi !=
+            RezervasyonIndirimTipi.Yok ||
+        request.AcenteIndirimTipi !=
+            RezervasyonIndirimTipi.Yok;
+
+    if (genelSecildi && ozelSecildi)
+    {
+        throw new ArgumentException(
+            "Genel indirim ve ev sahibi/acente " +
+            "indirimi birlikte uygulanamaz.");
+    }
+
+    // Bütün indirimlerin geçerliliğini kontrol et.
+    decimal genelIndirim = CalculateDiscount(
+        request.GenelIndirimTipi,
+        request.GenelIndirimDegeri,
+        brut);
+
     decimal evSahibiIndirimi = CalculateDiscount(
         request.EvSahibiIndirimTipi,
         request.EvSahibiIndirimDegeri,
         brut);
 
-    // Ev sahibi kendi payından fazlasını indiremez.
-    if (evSahibiIndirimi > bazEvSahibiPayi)
-        throw new ArgumentException(
-            "Ev sahibi indirimi, ev sahibinin konaklama payını aşamaz.");
-
-    // Acente indirimi yüzdesi: KOMİSYON üzerinden.
     decimal acenteIndirimi = CalculateDiscount(
         request.AcenteIndirimTipi,
         request.AcenteIndirimDegeri,
         bazKomisyon);
 
+    decimal netKonaklama;
+    decimal netKomisyon;
+
+    if (genelSecildi)
+    {
+        // Örnek:
+        // Brüt: 80.000 TL
+        // Genel indirim: 20.000 TL
+        // Net konaklama: 60.000 TL
+
+        netKonaklama = brut - genelIndirim;
+
+        // Komisyonu indirimli tutardan hesapla.
+        // %20 komisyon = 12.000 TL
+        netKomisyon = RoundMoney(
+            netKonaklama * komisyonOrani / 100m);
+    }
+    else
+    {
+        // Mevcut ev sahibi / acente
+        // özel indirim mantığını koruyoruz.
+
+        decimal evSahibiPayi =
+            brut - bazKomisyon;
+
+        if (evSahibiIndirimi > evSahibiPayi)
+        {
+            throw new ArgumentException(
+                "Ev sahibi indirimi kendi payını aşamaz.");
+        }
+
+        netKonaklama =
+            brut -
+            evSahibiIndirimi -
+            acenteIndirimi;
+
+        netKomisyon =
+            bazKomisyon - acenteIndirimi;
+    }
+
     decimal toplamIndirim =
-        evSahibiIndirimi + acenteIndirimi;
-
-    decimal netKonaklama = brut - toplamIndirim;
-
-    decimal netKomisyon = bazKomisyon - acenteIndirimi;
+        genelIndirim +
+        evSahibiIndirimi +
+        acenteIndirimi;
 
     if (netKonaklama < 0 || netKomisyon < 0)
+    {
         throw new ArgumentException(
-            "İndirimlerden sonra geçersiz finansal tutar oluştu.");
+            "İndirimlerden sonra geçersiz tutar oluştu.");
+    }
 
-    // Temizlik ücretini otomatik hesapla,
-    // fakat kullanıcı isterse tamamen kaldırabilsin.
+    // Temizlik ücreti tercihine dokunmuyoruz.
     decimal temizlikUcreti =
         request.TemizlikUcretiAlinsin
             ? CalculateCleaningFee(emlak, geceSayisi)
             : 0m;
 
-    // Ön ödeme indirimli konaklama üzerinden.
-    // Temizlik bedeli ayrı tutulur.
+    // Ön ödeme indirimli konaklama
+    // bedeli üzerinden hesaplanır.
     decimal onOdemeTutari = RoundMoney(
         netKonaklama * onOdemeOrani / 100m);
 
     return new RezervasyonFinansSonuc(
         BrutKonaklamaTutari: brut,
+        GenelIndirimTutari: genelIndirim,
         EvSahibiIndirimTutari: evSahibiIndirimi,
         AcenteIndirimTutari: acenteIndirimi,
         IndirimTutari: toplamIndirim,
@@ -831,6 +888,7 @@ private static RezervasyonFinansSonuc CalculateFinancials(
         OnOdemeTutari: onOdemeTutari
     );
 }
+
 
 private static void ApplyFinancials(
     Rezervasyon rezervasyon,
@@ -878,6 +936,14 @@ private static void ApplyFinancials(
 
     rezervasyon.OnOdemeTutari =
         finans.OnOdemeTutari;
+    rezervasyon.GenelIndirimTipi =
+        request.GenelIndirimTipi;
+
+    rezervasyon.GenelIndirimDegeri =
+        request.GenelIndirimDegeri;
+
+    rezervasyon.GenelIndirimTutari =
+        finans.GenelIndirimTutari;
 }
 
 }
