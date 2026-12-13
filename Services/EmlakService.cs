@@ -283,6 +283,95 @@ public class EmlakService
 
         return result;
     }
+    
+    public async Task<PagedResponse<EmlakListResponse>>
+    GetKisaKonaklamaFirsatlariAsync(
+        KisaKonaklamaFirsatRequest request)
+{
+    if (request.Yil.HasValue != request.Ay.HasValue)
+    {
+        throw new ArgumentException(
+            "Yıl ve ay birlikte verilmelidir.");
+    }
+
+    var bugun = DateOnly.FromDateTime(
+        DateTime.UtcNow.AddHours(3));
+
+    DateOnly giris;
+    DateOnly cikis;
+
+    if (request.Yil.HasValue)
+    {
+        if (request.Yil.Value is < 2000 or > 2100 ||
+            request.Ay!.Value is < 1 or > 12)
+        {
+            throw new ArgumentException(
+                "Geçersiz yıl veya ay.");
+        }
+
+        giris = new DateOnly(
+            request.Yil.Value,
+            request.Ay.Value,
+            1);
+
+        cikis = giris.AddMonths(1);
+    }
+    else
+    {
+        // Ay verilmezse gelecek 366 gün.
+        giris = bugun;
+        cikis = bugun.AddDays(366);
+    }
+
+    // Geçmiş tarihleri arama.
+    if (giris < bugun)
+        giris = bugun;
+
+    int page = Math.Max(1, request.Page);
+    int pageSize = Math.Clamp(request.PageSize, 1, 100);
+
+    if (request.BolgeId is <= 0)
+        throw new ArgumentException("Geçersiz bölge ID.");
+
+    var geceSayilari = request.GeceSayilari is { Count: > 0 }
+        ? request.GeceSayilari.Distinct().ToList()
+        : new List<int> { 2, 3, 4 };
+
+    if (geceSayilari.Any(x => x < 2 || x > 4))
+    {
+        throw new ArgumentException(
+            "Yalnızca 2, 3 veya 4 gece seçilebilir.");
+    }
+
+    if (cikis <= giris)
+    {
+        return new PagedResponse<EmlakListResponse>
+        {
+            Items = new(),
+            Page = page,
+            PageSize = pageSize,
+            TotalCount = 0
+        };
+    }
+
+    // Var olan gelişmiş arama algoritmamızı kullan.
+    var searchRequest = new AdvancedSearchRequest
+    {
+        Giris = giris,
+        Cikis = cikis,
+
+        KisaKonaklamaGeceleri = geceSayilari,
+
+        BolgeId = request.BolgeId,
+
+        Page = page,
+        PageSize = pageSize
+    };
+
+    // AdvancedSearchAsync zaten Repository'yi çağırıyor
+    // ve kapak fotoğrafı URL'lerini düzenliyor.
+    return await AdvancedSearchAsync(searchRequest);
+}
 
 
 

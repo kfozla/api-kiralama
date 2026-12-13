@@ -1,11 +1,13 @@
 using api_kiralama.Dtos;
 using api_kiralama.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace api_kiralama.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[Authorize]
 public class EmlakIndirimController : ControllerBase
 {
     private readonly EmlakIndirimService _service;
@@ -48,4 +50,19 @@ public class EmlakIndirimController : ControllerBase
     [HttpDelete("{id:int}")]
     public async Task<IActionResult> Delete(int id) =>
         await _service.DeleteAsync(id) ? NoContent() : NotFound();
+    
+    [HttpGet("aktif")]
+    public async Task<IActionResult> GetActive(
+        [FromQuery] AktifEmlakIndirimRequest request)
+    {
+        try
+        {
+            var result = await _service.GetActivePagedAsync(request);
+            return Ok(result);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
 }

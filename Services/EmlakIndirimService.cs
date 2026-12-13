@@ -110,4 +110,64 @@ public class EmlakIndirimService
         await transaction.CommitAsync();
         return true;
     }
+    
+    public async Task<PagedResponse<AktifEmlakIndirimResponse>>
+        GetActivePagedAsync(AktifEmlakIndirimRequest request)
+    {
+        if (request.Yil.HasValue != request.Ay.HasValue)
+            throw new ArgumentException(
+                "Yıl ve ay birlikte verilmelidir.");
+
+        if (request.EmlakId is <= 0)
+            throw new ArgumentException("Geçersiz emlak ID.");
+
+        var bugun = DateOnly.FromDateTime(
+            DateTime.UtcNow.AddHours(3));
+
+        DateOnly baslangic;
+        DateOnly bitis;
+
+        if (request.Yil.HasValue)
+        {
+            if (request.Yil.Value is < 2000 or > 2100 ||
+                request.Ay!.Value is < 1 or > 12)
+            {
+                throw new ArgumentException(
+                    "Geçersiz yıl veya ay.");
+            }
+
+            baslangic = new DateOnly(
+                request.Yil.Value,
+                request.Ay.Value,
+                1);
+
+            bitis = baslangic.AddMonths(1);
+        }
+        else
+        {
+            baslangic = bugun;
+            bitis = bugun.AddDays(366);
+        }
+
+        if (baslangic < bugun)
+            baslangic = bugun;
+
+        // Geçmiş ay seçilmişse boş sonuç döndür.
+        if (bitis <= baslangic)
+        {
+            return new PagedResponse<AktifEmlakIndirimResponse>
+            {
+                Items = new(),
+                Page = Math.Max(1, request.Page),
+                PageSize = Math.Clamp(request.PageSize, 1, 100),
+                TotalCount = 0
+            };
+        }
+
+        return await _repository.GetActivePagedAsync(
+            baslangic,
+            bitis,
+            bugun,
+            request);
+    }
 }
