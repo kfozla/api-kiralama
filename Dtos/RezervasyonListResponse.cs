@@ -34,4 +34,18 @@ public class RezervasyonListResponse
 
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
+    public DateTime? OnayTarihiUtc { get; set; }
+
+    
+    public decimal BrutKonaklamaTutari { get; set; }
+
+    public decimal IndirimTutari { get; set; }
+
+    public decimal EvSahibiIndirimTutari { get; set; }
+
+    public decimal AcenteIndirimTutari { get; set; }
+
+    public decimal BazKomisyonTutari { get; set; }
+
+    public bool TemizlikUcretiAlinsin { get; set; }
 }

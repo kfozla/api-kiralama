@@ -202,7 +202,8 @@ public class RezervasyonService
 
 
     
-public async Task<Rezervasyon> AddAsync(RezervasyonRequest request)
+public async Task<Rezervasyon> AddAsync(
+    RezervasyonRequest request)
 {
     ValidateRequest(request);
 
@@ -221,7 +222,8 @@ public async Task<Rezervasyon> AddAsync(RezervasyonRequest request)
     int geceSayisi = ValidateMinimumNights(
         emlak,
         request.GirisTarihi,
-        request.CikisTarihi, request.MinimumSureIstisnasiOnaylandi);
+        request.CikisTarihi,
+        request.MinimumSureIstisnasiOnaylandi);
 
     if (request.KisiSayisi > emlak.Kapasite)
         throw new ArgumentException(
@@ -236,21 +238,12 @@ public async Task<Rezervasyon> AddAsync(RezervasyonRequest request)
         throw new InvalidOperationException(
             "Bu tarih aralığında villa müsait değil.");
 
-    decimal konaklamaTutari = await CalculatePriceAsync(
+    // İndirimlerden önceki orijinal konaklama bedeli.
+    decimal brutKonaklamaTutari = await CalculatePriceAsync(
         request.EmlakId,
         request.GirisTarihi,
         request.CikisTarihi);
 
-    decimal temizlikUcreti =
-        CalculateCleaningFee(emlak, geceSayisi);
-
-    // -----------------------------------------
-    // YENİ: İşletme ön ödeme oranını al
-    // -----------------------------------------
-
-    // İşletme ayarlarının tek kayıt olduğu varsayılıyor.
-    // Mevcut ayarlar servisinde farklı bir erişim
-    // yöntemin varsa bunu onunla değiştirebiliriz.
     var isletmeAyarlari = await _context.IsletmeAyarlari
         .AsNoTracking()
         .FirstOrDefaultAsync();
@@ -259,57 +252,35 @@ public async Task<Rezervasyon> AddAsync(RezervasyonRequest request)
         throw new InvalidOperationException(
             "İşletme ayarları bulunamadı.");
 
-    decimal onOdemeOrani = isletmeAyarlari.OnOdemeOrani;
-    decimal komisyonOrani = emlak.KomisyonOrani;
-
-    if (onOdemeOrani < 0 || onOdemeOrani > 100)
-        throw new InvalidOperationException(
-            "İşletme ön ödeme oranı geçersiz.");
-
-    if (komisyonOrani < 0 || komisyonOrani > 100)
-        throw new InvalidOperationException(
-            "Emlak komisyon oranı geçersiz.");
-
-    // -----------------------------------------
-    // YENİ: Ön ödeme ve komisyon hesapla
-    // -----------------------------------------
-
-    decimal onOdemeTutari = Math.Round(
-        konaklamaTutari * onOdemeOrani / 100m,
-        2,
-        MidpointRounding.AwayFromZero);
-
-    decimal komisyonTutari = Math.Round(
-        konaklamaTutari * komisyonOrani / 100m,
-        2,
-        MidpointRounding.AwayFromZero);
-
-    // -----------------------------------------
-    // Rezervasyon oluştur
-    // -----------------------------------------
+    // Bütün fiyatlandırma backend'de yapılıyor.
+    var finans = CalculateFinancials(
+        emlak,
+        request,
+        brutKonaklamaTutari,
+        isletmeAyarlari.OnOdemeOrani,
+        geceSayisi);
 
     var rezervasyon = new Rezervasyon
     {
         EmlakId = request.EmlakId,
+
         MusteriAd = request.MusteriAd.Trim(),
         MusteriSoyad = request.MusteriSoyad.Trim(),
         Telefon = request.Telefon.Trim(),
         Email = request.Email,
+
         GirisTarihi = request.GirisTarihi,
         CikisTarihi = request.CikisTarihi,
         KisiSayisi = request.KisiSayisi,
 
-        ToplamFiyat = konaklamaTutari,
-        TemizlikUcreti = temizlikUcreti,
         HasarDepozitosu = emlak.HasarDepozitosu,
-
-        // YENİ
-        OnOdemeTutari = onOdemeTutari,
-        KomisyonTutari = komisyonTutari,
 
         Durum = RezervasyonDurumu.Beklemede,
         CreatedAt = DateTime.UtcNow
     };
+
+    // İndirimleri ve nihai fiyatları rezervasyona yaz.
+    ApplyFinancials(rezervasyon, request, finans);
 
     await _repository.AddAsync(rezervasyon);
     await transaction.CommitAsync();
@@ -320,7 +291,8 @@ public async Task<Rezervasyon> AddAsync(RezervasyonRequest request)
     
    
 public async Task<bool> UpdateAsync(
-    int id, RezervasyonRequest request)
+    int id,
+    RezervasyonRequest request)
 {
     ValidateRequest(request);
 
@@ -364,25 +336,22 @@ public async Task<bool> UpdateAsync(
     if (emlak == null)
         throw new ArgumentException("Emlak bulunamadı.");
 
-    // Minimum konaklama süresi kontrolü
     int geceSayisi = ValidateMinimumNights(
         emlak,
         request.GirisTarihi,
-        request.CikisTarihi);
+        request.CikisTarihi,
+        request.MinimumSureIstisnasiOnaylandi);
 
-    // Kapasite kontrolü
     if (request.KisiSayisi > emlak.Kapasite)
         throw new ArgumentException(
             "Kişi sayısı emlak kapasitesini aşıyor.");
 
-    // Tarihlerin değişip değişmediğini kontrol et
     bool tarihDegisti =
         rezervasyon.GirisTarihi != request.GirisTarihi ||
         rezervasyon.CikisTarihi != request.CikisTarihi;
 
     if (tarihDegisti)
     {
-        // Manuel ve diğer rezervasyon kaynaklı blokeler
         bool blokeCakismasi = await HasBlockConflictAsync(
             request.EmlakId,
             request.GirisTarihi,
@@ -390,84 +359,84 @@ public async Task<bool> UpdateAsync(
             id);
 
         if (blokeCakismasi)
-        {
             throw new InvalidOperationException(
                 "Yeni tarihlerde bloke bulunuyor.");
-        }
 
-        // Diğer rezervasyonlarla çakışma kontrolü
-        bool rezervasyonCakismasi =
-            await _repository.HasConflictAsync(
-                request.EmlakId,
-                request.GirisTarihi,
-                request.CikisTarihi,
-                id);
-
-        if (rezervasyonCakismasi)
-        {
-            throw new InvalidOperationException(
-                "Yeni tarihlerde başka rezervasyon bulunuyor.");
-        }
-
-        // Yalnızca konaklama bedelini hesapla
-        decimal konaklamaTutari = await CalculatePriceAsync(
+        // Mevcut repository metodu blokeleri kontrol ediyor.
+        // Bu çağrı aynı kontrolü tekrarlar; ayrıca bağımsız
+        // rezervasyon kontrolü yapmıyor.
+        bool repositoryConflict = await _repository.HasConflictAsync(
             request.EmlakId,
             request.GirisTarihi,
-            request.CikisTarihi);
+            request.CikisTarihi,
+            id);
 
-        // Koşullu temizlik ücretini hesapla
-        decimal temizlikUcreti =
-            CalculateCleaningFee(emlak, geceSayisi);
+        if (repositoryConflict)
+            throw new InvalidOperationException(
+                "Yeni tarihlerde başka bir bloke bulunuyor.");
+    }
 
-        // ToplamFiyat sadece konaklama tutarıdır
-        rezervasyon.ToplamFiyat = konaklamaTutari;
+    decimal brutKonaklamaTutari = await CalculatePriceAsync(
+        request.EmlakId,
+        request.GirisTarihi,
+        request.CikisTarihi);
 
-        // Temizlik ücreti ayrı kaydedilir
-        rezervasyon.TemizlikUcreti = temizlikUcreti;
+    var isletmeAyarlari = await _context.IsletmeAyarlari
+        .AsNoTracking()
+        .FirstOrDefaultAsync();
 
-        // HasarDepozitosu değiştirilmez.
-        // Rezervasyon oluşturulurken kaydedilen değer korunur.
+    if (isletmeAyarlari == null)
+        throw new InvalidOperationException(
+            "İşletme ayarları bulunamadı.");
 
-        // Onaylı rezervasyonun bloke tarihlerini eşitle
-        if (rezervasyon.Durum == RezervasyonDurumu.Onaylandi)
+    var finans = CalculateFinancials(
+        emlak,
+        request,
+        brutKonaklamaTutari,
+        isletmeAyarlari.OnOdemeOrani,
+        geceSayisi);
+
+    // Finansal değerleri güncelle
+    ApplyFinancials(rezervasyon, request, finans);
+
+    if (tarihDegisti &&
+        rezervasyon.Durum == RezervasyonDurumu.Onaylandi)
+    {
+        var bloke = await _context.Set<EmlakBlokeTarih>()
+            .FirstOrDefaultAsync(b =>
+                b.RezervasyonId == rezervasyon.Id);
+
+        if (bloke == null)
         {
-            var bloke = await _context.Set<EmlakBlokeTarih>()
-                .FirstOrDefaultAsync(
-                    b => b.RezervasyonId == rezervasyon.Id);
-
-            if (bloke == null)
+            bloke = new EmlakBlokeTarih
             {
-                bloke = new EmlakBlokeTarih
-                {
-                    EmlakId = rezervasyon.EmlakId,
-                    RezervasyonId = rezervasyon.Id,
-                    BaslangicTarihi = request.GirisTarihi,
-                    BitisTarihi = request.CikisTarihi,
-                    Aciklama = $"Rezervasyon #{rezervasyon.Id}"
-                };
+                EmlakId = rezervasyon.EmlakId,
+                RezervasyonId = rezervasyon.Id,
+                BaslangicTarihi = request.GirisTarihi,
+                BitisTarihi = request.CikisTarihi,
+                Aciklama = $"Rezervasyon #{rezervasyon.Id}"
+            };
 
-                await _context.Set<EmlakBlokeTarih>()
-                    .AddAsync(bloke);
-            }
-            else
-            {
-                bloke.BaslangicTarihi = request.GirisTarihi;
-                bloke.BitisTarihi = request.CikisTarihi;
-            }
+            await _context.Set<EmlakBlokeTarih>()
+                .AddAsync(bloke);
+        }
+        else
+        {
+            bloke.BaslangicTarihi = request.GirisTarihi;
+            bloke.BitisTarihi = request.CikisTarihi;
         }
     }
 
-    // Müşteri bilgilerini güncelle
     rezervasyon.MusteriAd = request.MusteriAd.Trim();
     rezervasyon.MusteriSoyad = request.MusteriSoyad.Trim();
     rezervasyon.Telefon = request.Telefon.Trim();
     rezervasyon.Email = request.Email;
 
-    // Konaklama bilgilerini güncelle
     rezervasyon.GirisTarihi = request.GirisTarihi;
     rezervasyon.CikisTarihi = request.CikisTarihi;
     rezervasyon.KisiSayisi = request.KisiSayisi;
 
+    // Hasar depozitosu ve onay tarihi korunuyor.
     rezervasyon.UpdatedAt = DateTime.UtcNow;
 
     await _repository.UpdateAsync();
@@ -722,5 +691,193 @@ public async Task<bool> ChangeStatusAsync(
 
         return true;
     }
+    
+    private static decimal RoundMoney(decimal value)
+{
+    return Math.Round(
+        value,
+        2,
+        MidpointRounding.AwayFromZero);
+}
+
+private sealed record RezervasyonFinansSonuc(
+    decimal BrutKonaklamaTutari,
+    decimal EvSahibiIndirimTutari,
+    decimal AcenteIndirimTutari,
+    decimal IndirimTutari,
+    decimal NetKonaklamaTutari,
+    decimal TemizlikUcreti,
+    decimal BazKomisyonTutari,
+    decimal NetKomisyonTutari,
+    decimal OnOdemeTutari
+);
+
+private static decimal CalculateDiscount(
+    RezervasyonIndirimTipi tip,
+    decimal deger,
+    decimal hesaplamaTabani)
+{
+    if (!Enum.IsDefined(typeof(RezervasyonIndirimTipi), tip))
+        throw new ArgumentException("Geçersiz indirim tipi.");
+
+    if (deger < 0)
+        throw new ArgumentException(
+            "İndirim değeri negatif olamaz.");
+
+    if (tip == RezervasyonIndirimTipi.Yok)
+    {
+        if (deger != 0)
+            throw new ArgumentException(
+                "İndirim tipi Yok iken indirim değeri sıfır olmalıdır.");
+
+        return 0m;
+    }
+
+    if (tip == RezervasyonIndirimTipi.Yuzde)
+    {
+        if (deger > 100)
+            throw new ArgumentException(
+                "Yüzdelik indirim 100'den büyük olamaz.");
+
+        return RoundMoney(hesaplamaTabani * deger / 100m);
+    }
+
+    if (deger > hesaplamaTabani)
+        throw new ArgumentException(
+            "Sabit indirim, indirim uygulanabilecek tutarı aşamaz.");
+
+    return RoundMoney(deger);
+}
+
+private static RezervasyonFinansSonuc CalculateFinancials(
+    Emlak emlak,
+    RezervasyonRequest request,
+    decimal brutKonaklamaTutari,
+    decimal onOdemeOrani,
+    int geceSayisi)
+{
+    decimal komisyonOrani = emlak.KomisyonOrani;
+
+    if (onOdemeOrani < 0 || onOdemeOrani > 100)
+        throw new InvalidOperationException(
+            "İşletme ön ödeme oranı geçersiz.");
+
+    if (komisyonOrani < 0 || komisyonOrani > 100)
+        throw new InvalidOperationException(
+            "Emlak komisyon oranı geçersiz.");
+
+    decimal brut = RoundMoney(brutKonaklamaTutari);
+
+    if (brut < 0)
+        throw new InvalidOperationException(
+            "Konaklama tutarı negatif olamaz.");
+
+    // İndirim öncesi acente komisyonu.
+    decimal bazKomisyon = RoundMoney(
+        brut * komisyonOrani / 100m);
+
+    // Ev sahibinin indirim öncesindeki payı.
+    decimal bazEvSahibiPayi = brut - bazKomisyon;
+
+    // Ev sahibi indirimi yüzdesi: BRÜT konaklama üzerinden.
+    decimal evSahibiIndirimi = CalculateDiscount(
+        request.EvSahibiIndirimTipi,
+        request.EvSahibiIndirimDegeri,
+        brut);
+
+    // Ev sahibi kendi payından fazlasını indiremez.
+    if (evSahibiIndirimi > bazEvSahibiPayi)
+        throw new ArgumentException(
+            "Ev sahibi indirimi, ev sahibinin konaklama payını aşamaz.");
+
+    // Acente indirimi yüzdesi: KOMİSYON üzerinden.
+    decimal acenteIndirimi = CalculateDiscount(
+        request.AcenteIndirimTipi,
+        request.AcenteIndirimDegeri,
+        bazKomisyon);
+
+    decimal toplamIndirim =
+        evSahibiIndirimi + acenteIndirimi;
+
+    decimal netKonaklama = brut - toplamIndirim;
+
+    decimal netKomisyon = bazKomisyon - acenteIndirimi;
+
+    if (netKonaklama < 0 || netKomisyon < 0)
+        throw new ArgumentException(
+            "İndirimlerden sonra geçersiz finansal tutar oluştu.");
+
+    // Temizlik ücretini otomatik hesapla,
+    // fakat kullanıcı isterse tamamen kaldırabilsin.
+    decimal temizlikUcreti =
+        request.TemizlikUcretiAlinsin
+            ? CalculateCleaningFee(emlak, geceSayisi)
+            : 0m;
+
+    // Ön ödeme indirimli konaklama üzerinden.
+    // Temizlik bedeli ayrı tutulur.
+    decimal onOdemeTutari = RoundMoney(
+        netKonaklama * onOdemeOrani / 100m);
+
+    return new RezervasyonFinansSonuc(
+        BrutKonaklamaTutari: brut,
+        EvSahibiIndirimTutari: evSahibiIndirimi,
+        AcenteIndirimTutari: acenteIndirimi,
+        IndirimTutari: toplamIndirim,
+        NetKonaklamaTutari: netKonaklama,
+        TemizlikUcreti: temizlikUcreti,
+        BazKomisyonTutari: bazKomisyon,
+        NetKomisyonTutari: netKomisyon,
+        OnOdemeTutari: onOdemeTutari
+    );
+}
+
+private static void ApplyFinancials(
+    Rezervasyon rezervasyon,
+    RezervasyonRequest request,
+    RezervasyonFinansSonuc finans)
+{
+    rezervasyon.BrutKonaklamaTutari =
+        finans.BrutKonaklamaTutari;
+
+    rezervasyon.EvSahibiIndirimTipi =
+        request.EvSahibiIndirimTipi;
+
+    rezervasyon.EvSahibiIndirimDegeri =
+        request.EvSahibiIndirimDegeri;
+
+    rezervasyon.EvSahibiIndirimTutari =
+        finans.EvSahibiIndirimTutari;
+
+    rezervasyon.AcenteIndirimTipi =
+        request.AcenteIndirimTipi;
+
+    rezervasyon.AcenteIndirimDegeri =
+        request.AcenteIndirimDegeri;
+
+    rezervasyon.AcenteIndirimTutari =
+        finans.AcenteIndirimTutari;
+
+    rezervasyon.IndirimTutari =
+        finans.IndirimTutari;
+
+    rezervasyon.BazKomisyonTutari =
+        finans.BazKomisyonTutari;
+
+    rezervasyon.KomisyonTutari =
+        finans.NetKomisyonTutari;
+
+    rezervasyon.TemizlikUcretiAlinsin =
+        request.TemizlikUcretiAlinsin;
+
+    rezervasyon.TemizlikUcreti =
+        finans.TemizlikUcreti;
+
+    rezervasyon.ToplamFiyat =
+        finans.NetKonaklamaTutari;
+
+    rezervasyon.OnOdemeTutari =
+        finans.OnOdemeTutari;
+}
 
 }

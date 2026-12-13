@@ -853,6 +853,21 @@ namespace api_kiralama.Migrations
 
                     MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<decimal>("AcenteIndirimDegeri")
+                        .HasColumnType("decimal(65,30)");
+
+                    b.Property<int>("AcenteIndirimTipi")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("AcenteIndirimTutari")
+                        .HasColumnType("decimal(65,30)");
+
+                    b.Property<decimal>("BazKomisyonTutari")
+                        .HasColumnType("decimal(65,30)");
+
+                    b.Property<decimal>("BrutKonaklamaTutari")
+                        .HasColumnType("decimal(65,30)");
+
                     b.Property<DateOnly>("CikisTarihi")
                         .HasColumnType("date");
 
@@ -868,12 +883,24 @@ namespace api_kiralama.Migrations
                     b.Property<int>("EmlakId")
                         .HasColumnType("int");
 
+                    b.Property<decimal>("EvSahibiIndirimDegeri")
+                        .HasColumnType("decimal(65,30)");
+
+                    b.Property<int>("EvSahibiIndirimTipi")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("EvSahibiIndirimTutari")
+                        .HasColumnType("decimal(65,30)");
+
                     b.Property<DateOnly>("GirisTarihi")
                         .HasColumnType("date");
 
                     b.Property<decimal>("HasarDepozitosu")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("IndirimTutari")
+                        .HasColumnType("decimal(65,30)");
 
                     b.Property<int>("KisiSayisi")
                         .HasColumnType("int");
@@ -904,6 +931,9 @@ namespace api_kiralama.Migrations
                     b.Property<decimal>("TemizlikUcreti")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
+
+                    b.Property<bool>("TemizlikUcretiAlinsin")
+                        .HasColumnType("tinyint(1)");
 
                     b.Property<decimal>("ToplamFiyat")
                         .HasPrecision(18, 2)
