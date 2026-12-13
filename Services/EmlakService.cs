@@ -363,6 +363,7 @@ public class EmlakService
         KisaKonaklamaGeceleri = geceSayilari,
 
         BolgeId = request.BolgeId,
+        VillaAdi = request.VillaAdi,
 
         Page = page,
         PageSize = pageSize

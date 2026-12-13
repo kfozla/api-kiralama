@@ -18,6 +18,7 @@ public class AdvancedSearchRequest
 
     public HavuzKorunakTipi? HavuzKorunakTipi { get; set; }
     public List<int>? KisaKonaklamaGeceleri { get; set; }
+    public string? VillaAdi { get; set; }
 
     public int Page { get; set; } = 1;
     public int PageSize { get; set; } = 10;

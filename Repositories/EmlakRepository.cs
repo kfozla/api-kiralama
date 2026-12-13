@@ -402,6 +402,14 @@ public class EmlakRepository
         AdvancedSearchRequest request)
     {
         var query = ActiveEmlaklar().AsNoTracking();
+        
+        if (!string.IsNullOrWhiteSpace(request.VillaAdi))
+        {
+            var search = request.VillaAdi.Trim();
+
+            query = query.Where(e =>
+                EF.Functions.Like(e.EmlakAdı, $"%{search}%"));
+        }
 
         if (request.EmlakTipi.HasValue)
             query = query.Where(e => e.EmlakTipi == request.EmlakTipi.Value);
