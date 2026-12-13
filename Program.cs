@@ -190,6 +190,27 @@ public class Program
         builder.Services.AddScoped<KarZararService>();
         builder.Services.AddScoped<EmlakIndirimRepository>();
         builder.Services.AddScoped<EmlakIndirimService>();
+        
+        //ical
+        
+        builder.Services.AddScoped<EmlakIcalService>();
+
+        builder.Services.AddHttpClient("ical", client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(20);
+                client.DefaultRequestHeaders.UserAgent.ParseAdd(
+                    "GoksoftIcalSync/1.0");
+            })
+            .ConfigurePrimaryHttpMessageHandler(() =>
+                new HttpClientHandler
+                {
+                    AllowAutoRedirect = false,
+                    UseCookies = false,
+                    UseProxy = false
+                });
+
+        builder.Services.AddHostedService<IcalSyncWorker>();
+        
 
 
 

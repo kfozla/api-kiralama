@@ -157,6 +157,12 @@ public class EmlakBlokeTarihService
                 "Rezervasyona bağlı bloke doğrudan güncellenemez. " +
                 "Rezervasyon tarihlerini değiştirmelisiniz.");
         }
+        if (bloke.IcalEtkinlikId.HasValue)
+        {
+            throw new InvalidOperationException(
+                "iCal üzerinden gelen bloke manuel güncellenemez. " +
+                "Villa sahibinin takviminden değiştirilmelidir.");
+        }
 
         bool conflict = await HasOverlapAsync(
             bloke.EmlakId,
@@ -214,6 +220,12 @@ public class EmlakBlokeTarihService
             throw new InvalidOperationException(
                 "Rezervasyona bağlı bloke takvimden silinemez. " +
                 "Önce rezervasyon durumunu değiştirin.");
+        }
+        if (bloke.IcalEtkinlikId.HasValue)
+        {
+            throw new InvalidOperationException(
+                "iCal üzerinden gelen bloke manuel silinemez. " +
+                "Villa sahibinin takviminden kaldırılmalıdır.");
         }
 
         _context.EmlakBlokeTarihler.Remove(bloke);

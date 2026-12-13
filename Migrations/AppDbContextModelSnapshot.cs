@@ -332,12 +332,18 @@ namespace api_kiralama.Migrations
                     b.Property<int>("EmlakId")
                         .HasColumnType("int");
 
+                    b.Property<int?>("IcalEtkinlikId")
+                        .HasColumnType("int");
+
                     b.Property<int?>("RezervasyonId")
                         .HasColumnType("int");
 
                     b.HasKey("Id");
 
                     b.HasIndex("EmlakId");
+
+                    b.HasIndex("IcalEtkinlikId")
+                        .IsUnique();
 
                     b.HasIndex("RezervasyonId")
                         .IsUnique();
@@ -413,6 +419,84 @@ namespace api_kiralama.Migrations
                     b.HasIndex("EmlakId", "Sira");
 
                     b.ToTable("EmlakFotograflari");
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.EmlakIcalBaglanti", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Ad")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<bool>("Aktif")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("BekleyenSilmeImzasi")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<int>("BekleyenSilmeSayisi")
+                        .HasColumnType("int");
+
+                    b.Property<int>("EmlakId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("IcalUrl")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("varchar(2048)");
+
+                    b.Property<DateTime?>("SonBasariliSenkronizasyonUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime?>("SonDenemeUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("SonHata")
+                        .HasMaxLength(1000)
+                        .HasColumnType("varchar(1000)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmlakId");
+
+                    b.ToTable("EmlakIcalBaglantilar");
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.EmlakIcalEtkinlik", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateOnly>("BaslangicTarihi")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly>("BitisTarihi")
+                        .HasColumnType("date");
+
+                    b.Property<string>("ExternalUid")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("varchar(512)");
+
+                    b.Property<int>("IcalBaglantiId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IcalBaglantiId", "ExternalUid")
+                        .IsUnique();
+
+                    b.ToTable("EmlakIcalEtkinlikler");
                 });
 
             modelBuilder.Entity("api_kiralama.Models.EmlakIndirim", b =>
@@ -1435,6 +1519,11 @@ namespace api_kiralama.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("api_kiralama.Models.EmlakIcalEtkinlik", null)
+                        .WithOne()
+                        .HasForeignKey("api_kiralama.Models.EmlakBlokeTarih", "IcalEtkinlikId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("api_kiralama.Models.Rezervasyon", null)
                         .WithMany()
                         .HasForeignKey("RezervasyonId")
@@ -1456,6 +1545,24 @@ namespace api_kiralama.Migrations
                         .WithMany()
                         .HasForeignKey("EmlakId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.EmlakIcalBaglanti", b =>
+                {
+                    b.HasOne("api_kiralama.Models.Emlak", null)
+                        .WithMany()
+                        .HasForeignKey("EmlakId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.EmlakIcalEtkinlik", b =>
+                {
+                    b.HasOne("api_kiralama.Models.EmlakIcalBaglanti", null)
+                        .WithMany()
+                        .HasForeignKey("IcalBaglantiId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 

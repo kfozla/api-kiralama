@@ -11,4 +11,5 @@ public class EmlakBlokeTarih
     public DateOnly BitisTarihi { get; set; }
 
     public string? Aciklama { get; set; }
+    public int? IcalEtkinlikId { get; set; }
 }

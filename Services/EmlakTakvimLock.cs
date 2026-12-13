@@ -1,5 +1,6 @@
 using api_kiralama.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace api_kiralama.Services;
 
@@ -12,16 +13,43 @@ public class EmlakTakvimLock
         _context = context;
     }
 
-    public async Task LockAsync(int emlakId)
+    public async Task LockAsync(
+        int emlakId,
+        CancellationToken ct = default)
     {
-        // SQL Server üzerinde mevcut emlak satırına yazma kilidi alır.
-        // Mutlaka açık bir transaction içerisinde çağrılmalıdır.
+        var transaction = _context.Database.CurrentTransaction;
 
-        int affected = await _context.Database
-            .ExecuteSqlInterpolatedAsync(
-                $"UPDATE Emlaklar SET UpdatedAt = UpdatedAt WHERE Id = {emlakId} AND IsDeleted = 0");
+        if (transaction == null)
+        {
+            throw new InvalidOperationException(
+                "Takvim kilidi için aktif transaction gerekli.");
+        }
 
-        if (affected == 0)
-            throw new ArgumentException("Emlak bulunamadı.");
+        var connection = _context.Database.GetDbConnection();
+
+        await using var command = connection.CreateCommand();
+
+        command.Transaction = transaction.GetDbTransaction();
+
+        command.CommandText = """
+                              SELECT Id
+                              FROM Emlaklar
+                              WHERE Id = @emlakId AND IsDeleted = 0
+                              FOR UPDATE
+                              """;
+
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = "@emlakId";
+        parameter.Value = emlakId;
+
+        command.Parameters.Add(parameter);
+
+        var result = await command.ExecuteScalarAsync(ct);
+
+        if (result == null || result == DBNull.Value)
+        {
+            throw new ArgumentException(
+                "Emlak bulunamadı.");
+        }
     }
 }
