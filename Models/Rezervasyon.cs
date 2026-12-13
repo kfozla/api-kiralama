@@ -33,4 +33,33 @@ public class Rezervasyon
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? OnayTarihiUtc { get; set; }
+    
+    
+    // İndirim öncesi konaklama bedeli
+    public decimal BrutKonaklamaTutari { get; set; }
+
+// Ev sahibi indirimi
+    public RezervasyonIndirimTipi EvSahibiIndirimTipi { get; set; }
+        = RezervasyonIndirimTipi.Yok;
+
+    public decimal EvSahibiIndirimDegeri { get; set; } = 0m;
+
+    public decimal EvSahibiIndirimTutari { get; set; } = 0m;
+
+// Acente indirimi
+    public RezervasyonIndirimTipi AcenteIndirimTipi { get; set; }
+        = RezervasyonIndirimTipi.Yok;
+
+    public decimal AcenteIndirimDegeri { get; set; } = 0m;
+
+    public decimal AcenteIndirimTutari { get; set; } = 0m;
+
+// Toplam indirim
+    public decimal IndirimTutari { get; set; } = 0m;
+
+// İndirim öncesi komisyon
+    public decimal BazKomisyonTutari { get; set; } = 0m;
+
+// Temizlik ücreti tercihi
+    public bool TemizlikUcretiAlinsin { get; set; } = true;
 }

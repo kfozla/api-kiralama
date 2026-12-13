@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using api_kiralama.Models;
 
 namespace api_kiralama.Dtos;
 
@@ -25,4 +26,16 @@ public class RezervasyonRequest
     [Range(1, int.MaxValue)]
     public int KisiSayisi { get; set; }
     public bool MinimumSureIstisnasiOnaylandi { get; set; } = false;
+    
+    public RezervasyonIndirimTipi EvSahibiIndirimTipi { get; set; }
+        = RezervasyonIndirimTipi.Yok;
+
+    public decimal EvSahibiIndirimDegeri { get; set; } = 0m;
+
+    public RezervasyonIndirimTipi AcenteIndirimTipi { get; set; }
+        = RezervasyonIndirimTipi.Yok;
+
+    public decimal AcenteIndirimDegeri { get; set; } = 0m;
+
+    public bool TemizlikUcretiAlinsin { get; set; } = true;
 }
