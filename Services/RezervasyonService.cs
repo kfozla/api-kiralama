@@ -126,7 +126,15 @@ public class RezervasyonService
         var fiyatlar = await _fiyatRepository.GetByDateRangeAsync(
             emlakId, giris, cikis);
 
-        decimal toplam = 0;
+        var indirimler = await _context.EmlakIndirimleri
+            .AsNoTracking()
+            .Where(i =>
+                i.EmlakId == emlakId &&
+                i.BaslangicTarihi < cikis &&
+                i.BitisTarihi > giris)
+            .ToListAsync();
+
+        decimal toplam = 0m;
 
         for (var gun = giris; gun < cikis; gun = gun.AddDays(1))
         {
@@ -140,7 +148,33 @@ public class RezervasyonService
                 throw new InvalidOperationException(
                     $"{gun:yyyy-MM-dd} için geçerli tek bir fiyat bulunamadı.");
 
-            toplam += gunFiyatlari[0].GecelikFiyat;
+            decimal gecelikFiyat = gunFiyatlari[0].GecelikFiyat;
+
+            var gunIndirimleri = indirimler
+                .Where(i =>
+                    i.BaslangicTarihi <= gun &&
+                    i.BitisTarihi > gun)
+                .ToList();
+
+            if (gunIndirimleri.Count > 1)
+                throw new InvalidOperationException(
+                    $"{gun:yyyy-MM-dd} için çakışan indirimler var.");
+
+            if (gunIndirimleri.Count == 1)
+            {
+                decimal yuzde = gunIndirimleri[0].IndirimYuzdesi;
+
+                if (yuzde < 0m || yuzde > 100m)
+                    throw new InvalidOperationException(
+                        "Takvim indirimi yüzdesi geçersiz.");
+
+                gecelikFiyat = Math.Round(
+                    gecelikFiyat * (100m - yuzde) / 100m,
+                    2,
+                    MidpointRounding.AwayFromZero);
+            }
+
+            toplam += gecelikFiyat;
         }
 
         return toplam;
