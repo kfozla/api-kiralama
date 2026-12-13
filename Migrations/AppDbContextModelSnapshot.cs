@@ -415,6 +415,32 @@ namespace api_kiralama.Migrations
                     b.ToTable("EmlakFotograflari");
                 });
 
+            modelBuilder.Entity("api_kiralama.Models.EmlakIndirim", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateOnly>("BaslangicTarihi")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly>("BitisTarihi")
+                        .HasColumnType("date");
+
+                    b.Property<int>("EmlakId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("IndirimYuzdesi")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("EmlakIndirimleri");
+                });
+
             modelBuilder.Entity("api_kiralama.Models.EmlakOzellik", b =>
                 {
                     b.Property<int>("Id")
