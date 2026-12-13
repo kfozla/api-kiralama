@@ -54,6 +54,12 @@ public class AppDbContext:DbContext
     
     public DbSet<EmlakIndirim> EmlakIndirimleri
         => Set<EmlakIndirim>();
+    
+    public DbSet<EmlakIcalBaglanti> EmlakIcalBaglantilar
+        => Set<EmlakIcalBaglanti>();
+
+    public DbSet<EmlakIcalEtkinlik> EmlakIcalEtkinlikler
+        => Set<EmlakIcalEtkinlik>();
 
 
 
@@ -510,6 +516,64 @@ public class AppDbContext:DbContext
                 x.SabitGiderId,
                 x.GecerlilikAyi
             }).IsUnique();
+        });
+        
+        modelBuilder.Entity<EmlakIcalBaglanti>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+
+            entity.Property(x => x.Ad)
+                .HasMaxLength(100)
+                .IsRequired();
+
+            entity.Property(x => x.IcalUrl)
+                .HasMaxLength(2048)
+                .IsRequired();
+
+            entity.Property(x => x.SonHata)
+                .HasMaxLength(1000);
+
+            entity.Property(x => x.BekleyenSilmeImzasi)
+                .HasMaxLength(64);
+
+            entity.HasIndex(x => x.EmlakId);
+
+            entity.HasOne<Emlak>()
+                .WithMany()
+                .HasForeignKey(x => x.EmlakId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<EmlakIcalEtkinlik>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+
+            entity.Property(x => x.ExternalUid)
+                .HasMaxLength(512)
+                .IsRequired();
+
+            entity.HasIndex(x => new
+            {
+                x.IcalBaglantiId,
+                x.ExternalUid
+            }).IsUnique();
+
+            entity.HasOne<EmlakIcalBaglanti>()
+                .WithMany()
+                .HasForeignKey(x => x.IcalBaglantiId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<EmlakBlokeTarih>(entity =>
+        {
+            entity.HasIndex(x => x.IcalEtkinlikId)
+                .IsUnique();
+
+            entity.HasOne<EmlakIcalEtkinlik>()
+                .WithOne()
+                .HasForeignKey<EmlakBlokeTarih>(
+                    x => x.IcalEtkinlikId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.ConfigureWhatsApp();
