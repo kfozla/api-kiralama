@@ -1,3 +1,5 @@
+using api_kiralama.Models;
+
 namespace api_kiralama.Dtos;
 
 public class RezervasyonListResponse
@@ -48,4 +50,9 @@ public class RezervasyonListResponse
     public decimal BazKomisyonTutari { get; set; }
 
     public bool TemizlikUcretiAlinsin { get; set; }
+    public RezervasyonIndirimTipi GenelIndirimTipi { get; set; }
+
+    public decimal GenelIndirimDegeri { get; set; }
+
+    public decimal GenelIndirimTutari { get; set; }
 }

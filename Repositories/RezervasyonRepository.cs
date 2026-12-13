@@ -225,7 +225,15 @@ public async Task<PagedResponse<RezervasyonListResponse>> GetPagedAsync(
 
             TemizlikUcretiAlinsin =
                 x.Rezervasyon.TemizlikUcretiAlinsin,
-            OnayTarihiUtc = x.Rezervasyon.OnayTarihiUtc
+            OnayTarihiUtc = x.Rezervasyon.OnayTarihiUtc,
+            GenelIndirimTipi =
+                x.Rezervasyon.GenelIndirimTipi,
+
+            GenelIndirimDegeri =
+                x.Rezervasyon.GenelIndirimDegeri,
+
+            GenelIndirimTutari =
+                x.Rezervasyon.GenelIndirimTutari,
         })
         .ToListAsync();
 

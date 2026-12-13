@@ -892,6 +892,17 @@ namespace api_kiralama.Migrations
                     b.Property<decimal>("EvSahibiIndirimTutari")
                         .HasColumnType("decimal(65,30)");
 
+                    b.Property<decimal>("GenelIndirimDegeri")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("GenelIndirimTipi")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("GenelIndirimTutari")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<DateOnly>("GirisTarihi")
                         .HasColumnType("date");
 

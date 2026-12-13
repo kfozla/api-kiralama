@@ -38,4 +38,9 @@ public class RezervasyonRequest
     public decimal AcenteIndirimDegeri { get; set; } = 0m;
 
     public bool TemizlikUcretiAlinsin { get; set; } = true;
+    
+    public RezervasyonIndirimTipi GenelIndirimTipi { get; set; }
+        = RezervasyonIndirimTipi.Yok;
+
+    public decimal GenelIndirimDegeri { get; set; } = 0m;
 }
