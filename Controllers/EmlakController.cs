@@ -230,5 +230,24 @@ public class EmlakController : ControllerBase
 
         return Ok(emlaklar);
     }
+    [HttpGet("kisa-konaklama-firsatlari")]
+    public async Task<IActionResult> GetKisaKonaklamaFirsatlari(
+        [FromQuery] KisaKonaklamaFirsatRequest request)
+    {
+        try
+        {
+            var result = await _service
+                .GetKisaKonaklamaFirsatlariAsync(request);
+
+            return Ok(result);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new
+            {
+                message = ex.Message
+            });
+        }
+    }
 
 }
