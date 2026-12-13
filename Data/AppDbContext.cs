@@ -51,6 +51,9 @@ public class AppDbContext:DbContext
     public DbSet<SabitGider> SabitGiderler { get; set; }
     public DbSet<SabitGiderTutarGecmisi> SabitGiderTutarGecmisleri
     { get; set; }
+    
+    public DbSet<EmlakIndirim> EmlakIndirimleri
+        => Set<EmlakIndirim>();
 
 
 

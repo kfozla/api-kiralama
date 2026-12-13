@@ -188,6 +188,8 @@ public class Program
         builder.Services.AddScoped<GiderService>();
         builder.Services.AddScoped<SabitGiderService>();
         builder.Services.AddScoped<KarZararService>();
+        builder.Services.AddScoped<EmlakIndirimRepository>();
+        builder.Services.AddScoped<EmlakIndirimService>();
 
 
 
