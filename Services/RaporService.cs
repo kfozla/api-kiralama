@@ -11,6 +11,11 @@ public sealed class RaporService
     private readonly AppDbContext _db;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static DateOnly TodayUtc => DateOnly.FromDateTime(DateTime.UtcNow);
+    private static readonly TimeZoneInfo IstanbulTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul");
+    private static DateTime IstanbulDayStartUtc(DateOnly day) =>
+        TimeZoneInfo.ConvertTimeToUtc(day.ToDateTime(TimeOnly.MinValue), IstanbulTimeZone);
+    private static DateOnly IstanbulDate(DateTime utc) => DateOnly.FromDateTime(
+        TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), IstanbulTimeZone));
 
     public RaporService(AppDbContext db) => _db = db;
 
@@ -36,8 +41,7 @@ public sealed class RaporService
 
         var start = request.BaslangicTarihi;
         var end = request.BitisTarihi;
-        // Gerçekleşen hacim için gelecek geceleri ayrı tutuyoruz.
-        var actualEnd = Min(end, TodayUtc.AddDays(1));
+        // Finansal satışlar onay tarihinde kaydedilir; konaklama analizleri ayrı hesaplanır.
         var villas = await _db.Emlaklar.AsNoTracking()
             .Select(v => new { v.Id, v.EmlakAdı, v.BolgeId, v.IsDeleted })
             .ToListAsync(ct);
@@ -53,12 +57,14 @@ public sealed class RaporService
         var villaRegion = villas.ToDictionary(x => x.Id, x => x.BolgeId);
         var filtered = request.EmlakId.HasValue || request.BolgeId.HasValue;
 
-        // Satışlar: hem konaklaması dönemle çakışanları hem dönemde oluşturulanları
-        // hem de gelecek 90 güne giriş yapanları getiriyoruz.
+        // Onay tarihine göre satışlar + konaklama, oluşturulma ve gelecek 90 gün analizleri.
         var futureEnd = TodayUtc.AddDays(91);
         var rawBookings = await _db.Rezervasyonlar.AsNoTracking()
             .Where(r => selectedIds.Contains(r.EmlakId) &&
                 ((r.GirisTarihi < end && r.CikisTarihi > start) ||
+                 (r.OnayTarihiUtc.HasValue &&
+                  r.OnayTarihiUtc.Value >= IstanbulDayStartUtc(start) &&
+                  r.OnayTarihiUtc.Value < IstanbulDayStartUtc(end)) ||
                  (r.CreatedAt >= start.ToDateTime(TimeOnly.MinValue) &&
                   r.CreatedAt < end.ToDateTime(TimeOnly.MinValue)) ||
                  (r.GirisTarihi >= TodayUtc && r.GirisTarihi < futureEnd)))
@@ -90,35 +96,52 @@ public sealed class RaporService
         foreach (var r in rawBookings)
         {
             var confirmed = r.Durum is RezervasyonDurumu.Onaylandi or RezervasyonDurumu.Tamamlandi;
-            if (!confirmed || r.GirisTarihi >= actualEnd || r.CikisTarihi <= start) continue;
+            if (!confirmed) continue;
 
             int totalNights = Nights(r.GirisTarihi, r.CikisTarihi);
-            int periodNights = Nights(Max(start, r.GirisTarihi), Min(actualEnd, r.CikisTarihi));
-            if (totalNights == 0 || periodNights == 0) continue;
+            if (totalNights <= 0) continue;
 
-            // ToplamFiyat temizlik dahil. Depozito zaten dahil değil.
-            var lodging = Math.Max(0m, r.ToplamFiyat - r.TemizlikUcreti);
-            var proratedLodging = Part(lodging, periodNights, totalNights);
-            var proratedCommission = Part(r.KomisyonTutari, periodNights, totalNights);
-            var proratedDiscount = Part(r.IndirimTutari, periodNights, totalNights);
-            var proratedCleaning = Part(r.TemizlikUcreti, periodNights, totalNights);
-            detail.Ozet.KiralamaHacmi += proratedLodging;
-            detail.Ozet.KomisyonGeliri += proratedCommission;
-            detail.Ozet.ToplamIndirim += proratedDiscount;
-            detail.Ozet.TemizlikUcretiToplami += proratedCleaning;
-            detail.Ozet.OnayliRezervasyonSayisi++;
-            detail.Ozet.SatilanGece += periodNights;
-
-            var v = villaReport[r.EmlakId];
-            v.RezervasyonSayisi++;
-            v.SatilanGece += periodNights;
-            v.KiralamaHacmi += proratedLodging;
-            v.Komisyon += proratedCommission;
+            var lodging = Math.Max(0m, r.ToplamFiyat + r.TemizlikUcreti);
+            var villa = villaReport[r.EmlakId];
             var zone = regionReport[villaRegion[r.EmlakId]];
+
+            // 1) Satılan gece ve ADR: konaklama dönemine göre.
+            int stayNights = Nights(Max(start, r.GirisTarihi), Min(end, r.CikisTarihi));
+            if (stayNights > 0)
+            {
+                detail.Ozet.SatilanGece += stayNights;
+                villa.SatilanGece += stayNights;
+                zone.SatilanGece += stayNights;
+                var stayLodging = Part(lodging, stayNights, totalNights);
+                detail.Ozet.KonaklamaDonemiHacmi += stayLodging;
+                villa.KonaklamaDonemiHacmi += stayLodging;
+
+                foreach (var m in months)
+                {
+                    int nights = Nights(Max(r.GirisTarihi, Max(start, m)),
+                        Min(r.CikisTarihi, Min(end, m.AddMonths(1))));
+                    if (nights > 0) monthly[m].SatilanGece += nights;
+                }
+            }
+
+            // 2) Finansal satışlar: tamamı yalnızca onaylandığı tarihte kaydedilir.
+            if (!r.OnayTarihiUtc.HasValue) continue;
+            var approvalDate = IstanbulDate(r.OnayTarihiUtc.Value); // Türkiye yerel rapor günü
+            if (approvalDate < start || approvalDate >= end) continue;
+
+            detail.Ozet.KiralamaHacmi += lodging;
+            detail.Ozet.KomisyonGeliri += r.KomisyonTutari;
+            detail.Ozet.ToplamIndirim += r.IndirimTutari;
+            detail.Ozet.TemizlikUcretiToplami += r.TemizlikUcreti;
+            detail.Ozet.OnayliRezervasyonSayisi++;
+            detail.Ozet.OnayliRezervasyonToplamGece += totalNights;
+
+            villa.RezervasyonSayisi++;
+            villa.KiralamaHacmi += lodging;
+            villa.Komisyon += r.KomisyonTutari;
             zone.RezervasyonSayisi++;
-            zone.SatilanGece += periodNights;
-            zone.KiralamaHacmi += proratedLodging;
-            zone.Komisyon += proratedCommission;
+            zone.KiralamaHacmi += lodging;
+            zone.Komisyon += r.KomisyonTutari;
 
             detail.Rezervasyonlar.Add(new RaporRezervasyonDto
             {
@@ -129,22 +152,14 @@ public sealed class RaporService
                 GirisTarihi = r.GirisTarihi,
                 CikisTarihi = r.CikisTarihi,
                 OlusturulmaTarihiUtc = DateOnly.FromDateTime(r.CreatedAt),
-                DonemIciGece = periodNights,
-                DonemIciKonaklama = proratedLodging,
-                DonemIciKomisyon = proratedCommission,
-                DonemIciIndirim = proratedDiscount
+                DonemIciGece = totalNights, // Bu satışın toplam gecesi, dönem içi konaklama gecesi değil.
+                DonemIciKonaklama = lodging,
+                DonemIciKomisyon = r.KomisyonTutari,
+                DonemIciIndirim = r.IndirimTutari
             });
 
-            foreach (var m in months)
-            {
-                var mEnd = m.AddMonths(1);
-                int nights = Nights(Max(r.GirisTarihi, Max(start, m)),
-                    Min(r.CikisTarihi, Min(actualEnd, mEnd)));
-                if (nights <= 0) continue;
-                monthly[m].SatilanGece += nights;
-                monthly[m].KiralamaHacmi += Part(lodging, nights, totalNights);
-                monthly[m].Komisyon += Part(r.KomisyonTutari, nights, totalNights);
-            }
+            monthly[MonthStart(approvalDate)].KiralamaHacmi += lodging;
+            monthly[MonthStart(approvalDate)].Komisyon += r.KomisyonTutari;
         }
 
         // Tarih bazlı değişken giderler (sabit giderlerle ayrı tablo).
@@ -215,7 +230,7 @@ public sealed class RaporService
             DonemdeOlusturulupIptalEdilmis = cancellations,
             IptalOrani = createdInPeriod.Count == 0 ? 0 : Money(100m * cancellations / createdInPeriod.Count),
             IptalEdilenPotansiyelHacim = createdInPeriod.Where(r => r.Durum == RezervasyonDurumu.IptalEdildi)
-                .Sum(r => Math.Max(0, r.ToplamFiyat - r.TemizlikUcreti)),
+                .Sum(r => Math.Max(0, r.ToplamFiyat + r.TemizlikUcreti)),
             OrtalamaRezervasyonOnSuresiGun = confirmedCreated.Count == 0 ? 0 : Money(
                 (decimal)confirmedCreated.Average(r => (r.GirisTarihi.DayNumber - DateOnly.FromDateTime(r.CreatedAt).DayNumber))),
             OlusturulmaAyinaGore = createdInPeriod.GroupBy(r => r.CreatedAt.ToString("yyyy-MM"))
@@ -230,8 +245,9 @@ public sealed class RaporService
             TakvimGunu = Nights(start, end),
             TeorikKiralanabilirGece = theoretical,
             AcenteninSattigiGece = detail.Ozet.SatilanGece,
+            KonaklamaDonemiHacmi = detail.Ozet.KonaklamaDonemiHacmi,
             AcenteSatilanGeceOrani = theoretical == 0 ? 0 : Money(100m * detail.Ozet.SatilanGece / theoretical),
-            KiralanabilirGeceBasinaHacim = theoretical == 0 ? 0 : Money(detail.Ozet.KiralamaHacmi / theoretical)
+            KiralanabilirGeceBasinaHacim = theoretical == 0 ? 0 : Money(detail.Ozet.KonaklamaDonemiHacmi / theoretical)
         };
 
         var lastMonth = months.Length;
@@ -255,14 +271,15 @@ public sealed class RaporService
                 Gun = horizon,
                 RezervasyonSayisi = upcoming.Count,
                 Gece = upcoming.Sum(r => Nights(r.GirisTarihi, r.CikisTarihi)),
-                BeklenenKiralama = upcoming.Sum(r => Math.Max(0, r.ToplamFiyat - r.TemizlikUcreti)),
+                BeklenenKiralama = upcoming.Sum(r => Math.Max(0, r.ToplamFiyat + r.TemizlikUcreti)),
                 BeklenenKomisyon = upcoming.Sum(r => r.KomisyonTutari)
             });
         }
 
-        detail.HesaplamaNotlari.Add("Yalnızca Onaylandi ve Tamamlandi rezervasyonlar ve raporun üretildiği güne kadar gerçekleşmiş geceler kiralama hacmine dahil edilir.");
+        detail.HesaplamaNotlari.Add("Kiralama hacmi ve komisyon, Onaylandi/Tamamlandi durumundaki rezervasyonların OnayTarihiUtc değerinin Türkiye saatiyle onay gününde tam tutarıyla kaydedilir.");
         detail.HesaplamaNotlari.Add("Konaklama hacmi = ToplamFiyat - TemizlikUcreti. Hasar depozitosu hariçtir.");
-        detail.HesaplamaNotlari.Add("Dönemi aşan rezervasyonların gece, komisyon, indirim ve hacmi gece sayısı oranında dağıtılır.");
+        detail.HesaplamaNotlari.Add("Komisyon, indirim ve kiralama hacmi aylara bölünmez. Satılan gece ve ADR konaklama tarihine göre hesaplanır.");
+        detail.HesaplamaNotlari.Add("OnayTarihiUtc boş olan geçmiş rezervasyonların finansal rapora dahil edilmesi için veri düzeltmesi gerekir.");
         detail.HesaplamaNotlari.Add("Kâr = kaydedilmiş komisyon - değişken gider - sabit gider. Vergi, diğer gelirler ve tahsilat durumu dahil değildir.");
         detail.HesaplamaNotlari.Add("İptal raporu iptalin gerçekleştiği tarihe değil, rapor döneminde oluşturulan rezervasyonların güncel durumuna göredir.");
         detail.HesaplamaNotlari.Add("Villa bazında doğrudan katkı ortak sabit giderleri içermez.");

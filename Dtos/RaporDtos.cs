@@ -24,10 +24,12 @@ public sealed class RaporOzetDto
     public decimal FaaliyetKarMarji => KomisyonGeliri == 0 ? 0 : Math.Round(FaaliyetKari / KomisyonGeliri * 100, 2);
     public decimal EfektifKomisyonOrani => KiralamaHacmi == 0 ? 0 : Math.Round(KomisyonGeliri / KiralamaHacmi * 100, 2);
     public int OnayliRezervasyonSayisi { get; set; }
+    public int OnayliRezervasyonToplamGece { get; set; }
     public int SatilanGece { get; set; }
+    public decimal KonaklamaDonemiHacmi { get; set; }
     public decimal OrtalamaRezervasyonBedeli => OnayliRezervasyonSayisi == 0 ? 0 : Math.Round(KiralamaHacmi / OnayliRezervasyonSayisi, 2);
-    public decimal OrtalamaKonaklamaSuresi => OnayliRezervasyonSayisi == 0 ? 0 : Math.Round((decimal)SatilanGece / OnayliRezervasyonSayisi, 2);
-    public decimal ADR => SatilanGece == 0 ? 0 : Math.Round(KiralamaHacmi / SatilanGece, 2);
+    public decimal OrtalamaKonaklamaSuresi => OnayliRezervasyonSayisi == 0 ? 0 : Math.Round((decimal)OnayliRezervasyonToplamGece / OnayliRezervasyonSayisi, 2);
+    public decimal ADR => SatilanGece == 0 ? 0 : Math.Round(KonaklamaDonemiHacmi / SatilanGece, 2);
 }
 
 public sealed class RaporAylikDto
@@ -48,11 +50,12 @@ public sealed class RaporVillaDto
     public string BolgeAdi { get; set; } = "";
     public int RezervasyonSayisi { get; set; }
     public int SatilanGece { get; set; }
+    public decimal KonaklamaDonemiHacmi { get; set; }
     public decimal KiralamaHacmi { get; set; }
     public decimal Komisyon { get; set; }
     public decimal DogrudanGider { get; set; }
     public decimal DogrudanKatki => Komisyon - DogrudanGider;
-    public decimal ADR => SatilanGece == 0 ? 0 : Math.Round(KiralamaHacmi / SatilanGece, 2);
+    public decimal ADR => SatilanGece == 0 ? 0 : Math.Round(KonaklamaDonemiHacmi / SatilanGece, 2);
 }
 
 public sealed class RaporBolgeDto
@@ -123,6 +126,7 @@ public sealed class RaporKapasiteDto
     public int TakvimGunu { get; set; }
     public int TeorikKiralanabilirGece { get; set; }
     public int AcenteninSattigiGece { get; set; }
+    public decimal KonaklamaDonemiHacmi { get; set; }
     public decimal AcenteSatilanGeceOrani { get; set; }
     public decimal KiralanabilirGeceBasinaHacim { get; set; }
     public string Not { get; set; } = "Bu oran gerçek villa doluluğu değildir; başka acentelerin satışları ve iCal blokeleri hariçtir.";
