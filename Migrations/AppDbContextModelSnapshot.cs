@@ -926,6 +926,48 @@ namespace api_kiralama.Migrations
                     b.ToTable("IsletmeAyarlari");
                 });
 
+            modelBuilder.Entity("api_kiralama.Models.OlusturulanRapor", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateOnly>("BaslangicTarihi")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly>("BitisTarihi")
+                        .HasColumnType("date");
+
+                    b.Property<string>("FiltrelerJson")
+                        .IsRequired()
+                        .HasColumnType("longtext");
+
+                    b.Property<DateTime>("OlusturulmaTarihiUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("RaporAdi")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("varchar(150)");
+
+                    b.Property<string>("RaporTipi")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("varchar(50)");
+
+                    b.Property<string>("RaporVerisiJson")
+                        .IsRequired()
+                        .HasColumnType("longtext");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OlusturulmaTarihiUtc");
+
+                    b.ToTable("OlusturulanRaporlar", (string)null);
+                });
+
             modelBuilder.Entity("api_kiralama.Models.RefreshToken", b =>
                 {
                     b.Property<int>("Id")
