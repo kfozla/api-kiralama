@@ -60,6 +60,9 @@ public class AppDbContext:DbContext
 
     public DbSet<EmlakIcalEtkinlik> EmlakIcalEtkinlikler
         => Set<EmlakIcalEtkinlik>();
+    
+    public DbSet<OlusturulanRapor> OlusturulanRaporlar
+        => Set<OlusturulanRapor>();
 
 
 
@@ -575,7 +578,17 @@ public class AppDbContext:DbContext
                     x => x.IcalEtkinlikId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
-
+        
+        modelBuilder.Entity<OlusturulanRapor>(entity =>
+        {
+            entity.ToTable("OlusturulanRaporlar");
+            entity.Property(x => x.RaporAdi).HasMaxLength(150).IsRequired();
+            entity.Property(x => x.RaporTipi).HasMaxLength(50).IsRequired();
+            entity.Property(x => x.FiltrelerJson).HasColumnType("longtext");
+            entity.Property(x => x.RaporVerisiJson).HasColumnType("longtext");
+            entity.HasIndex(x => x.OlusturulmaTarihiUtc);
+        });
+        
         modelBuilder.ConfigureWhatsApp();
         modelBuilder.ConfigureInstagram();
     }

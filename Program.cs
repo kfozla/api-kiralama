@@ -191,6 +191,9 @@ public class Program
         builder.Services.AddScoped<EmlakIndirimRepository>();
         builder.Services.AddScoped<EmlakIndirimService>();
         
+        builder.Services.AddScoped<RaporService>();
+        builder.Services.AddScoped<RaporExcelService>();
+        
         //ical
         
         builder.Services.AddScoped<EmlakIcalService>();
