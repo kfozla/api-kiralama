@@ -105,26 +105,29 @@ public sealed class RaporService
             var villa = villaReport[r.EmlakId];
             var zone = regionReport[villaRegion[r.EmlakId]];
 
-            // 1) Satılan gece ve ADR: konaklama dönemine göre.
+            // 1) Konaklama performansı: giriş/çıkış tarihine göre ayrı tutulur.
+            // Böylece doluluk ve konaklama ADR'si, onay tarihinde satılan gecelerden etkilenmez.
             int stayNights = Nights(Max(start, r.GirisTarihi), Min(end, r.CikisTarihi));
             if (stayNights > 0)
             {
-                detail.Ozet.SatilanGece += stayNights;
-                villa.SatilanGece += stayNights;
-                zone.SatilanGece += stayNights;
+                detail.Ozet.KonaklamaDonemiSatilanGece += stayNights;
+                detail.Ozet.KonaklamaDonemiRezervasyonSayisi++;
+                villa.KonaklamaDonemiSatilanGece += stayNights;
+                // Aylık ortalama konaklama, her ay içindeki konaklama gecelerinden hesaplanır.
+                // Ay sınırından geçen rezervasyon her iki ayda birer kez sayılabilir.
+                foreach (var month in months)
+                {
+                    var nightsInMonth = Nights(Max(month, r.GirisTarihi), Min(Min(month.AddMonths(1), end), r.CikisTarihi));
+                    if (nightsInMonth <= 0) continue;
+                    monthly[month].KonaklamaDonemiGece += nightsInMonth;
+                    monthly[month].KonaklamaDonemiRezervasyonSayisi++;
+                }
                 var stayLodging = Part(lodging, stayNights, totalNights);
                 detail.Ozet.KonaklamaDonemiHacmi += stayLodging;
                 villa.KonaklamaDonemiHacmi += stayLodging;
-
-                foreach (var m in months)
-                {
-                    int nights = Nights(Max(r.GirisTarihi, Max(start, m)),
-                        Min(r.CikisTarihi, Min(end, m.AddMonths(1))));
-                    if (nights > 0) monthly[m].SatilanGece += nights;
-                }
             }
 
-            // 2) Finansal satışlar: tamamı yalnızca onaylandığı tarihte kaydedilir.
+            // 2) Satış performansı: rezervasyonun tüm geceleri ve bedelleri onay ayına yazılır.
             if (!r.OnayTarihiUtc.HasValue) continue;
             var approvalDate = IstanbulDate(r.OnayTarihiUtc.Value); // Türkiye yerel rapor günü
             if (approvalDate < start || approvalDate >= end) continue;
@@ -135,6 +138,10 @@ public sealed class RaporService
             detail.Ozet.TemizlikUcretiToplami += r.TemizlikUcreti;
             detail.Ozet.OnayliRezervasyonSayisi++;
             detail.Ozet.OnayliRezervasyonToplamGece += totalNights;
+            detail.Ozet.SatilanGece += totalNights;
+            villa.SatilanGece += totalNights;
+            zone.SatilanGece += totalNights;
+            monthly[MonthStart(approvalDate)].SatilanGece += totalNights;
 
             villa.RezervasyonSayisi++;
             villa.KiralamaHacmi += lodging;
@@ -244,9 +251,9 @@ public sealed class RaporService
             PortfoyVillaSayisi = portfolioCount,
             TakvimGunu = Nights(start, end),
             TeorikKiralanabilirGece = theoretical,
-            AcenteninSattigiGece = detail.Ozet.SatilanGece,
+            AcenteninSattigiGece = detail.Ozet.KonaklamaDonemiSatilanGece,
             KonaklamaDonemiHacmi = detail.Ozet.KonaklamaDonemiHacmi,
-            AcenteSatilanGeceOrani = theoretical == 0 ? 0 : Money(100m * detail.Ozet.SatilanGece / theoretical),
+            AcenteSatilanGeceOrani = theoretical == 0 ? 0 : Money(100m * detail.Ozet.KonaklamaDonemiSatilanGece / theoretical),
             KiralanabilirGeceBasinaHacim = theoretical == 0 ? 0 : Money(detail.Ozet.KonaklamaDonemiHacmi / theoretical)
         };
 
@@ -276,16 +283,31 @@ public sealed class RaporService
             });
         }
 
-        detail.HesaplamaNotlari.Add("Kiralama hacmi ve komisyon, Onaylandi/Tamamlandi durumundaki rezervasyonların OnayTarihiUtc değerinin Türkiye saatiyle onay gününde tam tutarıyla kaydedilir.");
-        detail.HesaplamaNotlari.Add("Konaklama hacmi = ToplamFiyat - TemizlikUcreti. Hasar depozitosu hariçtir.");
-        detail.HesaplamaNotlari.Add("Komisyon, indirim ve kiralama hacmi aylara bölünmez. Satılan gece ve ADR konaklama tarihine göre hesaplanır.");
-        detail.HesaplamaNotlari.Add("OnayTarihiUtc boş olan geçmiş rezervasyonların finansal rapora dahil edilmesi için veri düzeltmesi gerekir.");
-        detail.HesaplamaNotlari.Add("Kâr = kaydedilmiş komisyon - değişken gider - sabit gider. Vergi, diğer gelirler ve tahsilat durumu dahil değildir.");
-        detail.HesaplamaNotlari.Add("İptal raporu iptalin gerçekleştiği tarihe değil, rapor döneminde oluşturulan rezervasyonların güncel durumuna göredir.");
-        detail.HesaplamaNotlari.Add("Villa bazında doğrudan katkı ortak sabit giderleri içermez.");
-        detail.HesaplamaNotlari.Add("Doluluk benzeri oran, güncel portföy üzerinden yalnızca acentenin sattığı geceleri kullanır; gerçek doluluk değildir.");
-        detail.HesaplamaNotlari.Add("Gelecek 30/60/90 gün, rapor döneminden bağımsız olarak rapor oluşturma tarihine göre hesaplanır.");
-        if (filtered) detail.HesaplamaNotlari.Add("Villa/bölge filtresinde genel ofis giderleri dağıtılmadığından sabit giderler hariç; yalnızca villa ile eşleşen değişken giderler alınır.");
+        detail.HesaplamaNotlari.Add("RAPOR ARALIĞI: Başlangıç tarihi dahil, bitiş tarihi hariçtir. Örneğin 1 Mart–1 Nisan raporu sadece mart ayını kapsar; arayüzde son gün dahil gösterilir." );
+        detail.HesaplamaNotlari.Add("KİRALAMA HACMİ: Durumu Onaylandi veya Tamamlandi olan rezervasyonun net konaklama bedeli, OnayTarihiUtc alanının Türkiye saatiyle denk geldiği aya tek seferde yazılır. Beklemede ve IptalEdildi dahil edilmez." );
+        detail.HesaplamaNotlari.Add("NET KONAKLAMA BEDELİ: Max(0, ToplamFiyat - TemizlikUcreti). Temizlik ücreti kiralama hacminden düşülür; ayrı TemizlikUcretiToplami metriğinde gösterilir. Hasar depozitosu bu hesapta yer almaz." );
+        detail.HesaplamaNotlari.Add("KOMİSYON GELİRİ: Rezervasyon.KomisyonTutari alanındaki kaydedilmiş tutar, onay tarihine bir defada yazılır. Güncel villa komisyon oranı üzerinden tekrar hesaplanmaz. Bu tutar tahsilat kaydı değildir." );
+        detail.HesaplamaNotlari.Add("SATILAN GECE: Rapor döneminde onaylanan rezervasyonların CikisTarihi - GirisTarihi kadar TÜM geceleri sayılır; konaklama daha sonraki aylarda olsa da satış onay ayındadır. Aylık, villa ve bölge satılan gece alanları aynı kurala uyar." );
+        detail.HesaplamaNotlari.Add("ONAYLANAN REZERVASYON ADEDİ: OnayTarihiUtc rapor dönemindeyse ve durumu halen Onaylandi/Tamamlandi ise 1 sayılır. Sonradan iptal edilmiş kayıtlar ana satış rakamlarından çıkarılır." );
+        detail.HesaplamaNotlari.Add("ORTALAMA KONAKLAMA SÜRESİ: Onay tarihini KULLANMAZ. Rapor dönemiyle çakışan konaklama geceleri / o dönemde en az bir konaklama gecesi olan onaylı/tamamlanmış rezervasyon sayısı. Örneğin martta 14 konaklama gecesi ve 2 rezervasyon varsa 7 gece." );
+        detail.HesaplamaNotlari.Add("AYLIK ORTALAMA KONAKLAMA: Her ay için o ayla kesişen konaklama geceleri / o ayda en az bir gecesi olan rezervasyon adedi. Ayı aşan konaklama iki ayda ayrı ayrı sayılabilir; aylık ortalamaların basit aritmetik ortalaması yıllık ortalamaya eşit olmak zorunda değildir." );
+        detail.HesaplamaNotlari.Add("KONAKLAMA DÖNEMİ GECELERİ: GirisTarihi dahil, CikisTarihi hariç aralık ile rapor aralığının kesişimindeki gecelerdir. SatılanGece (onay bazlı) ile farklıdır; karıştırılmamalıdır." );
+        detail.HesaplamaNotlari.Add("ADR / ORTALAMA GECELİK FİYAT: Konaklama dönemine dağıtılmış net konaklama hacmi / konaklama dönemi geceleri. Birden fazla aya uzanan rezervasyonun bedeli gece sayısına orantılı dağıtılır. ADR satış onay ayı bazlı değildir." );
+        detail.HesaplamaNotlari.Add("ORTALAMA REZERVASYON BEDELİ: Onay ayında sayılan net kiralama hacmi / aynı dönemde onaylanan rezervasyon sayısıdır." );
+        detail.HesaplamaNotlari.Add("AYLIK FİNANSAL PERFORMANS: Hacim ve komisyon onay ayına; değişken gider kendi Tarih ayına; sabit gider geçerli olduğu aya yazılır. Bu nedenle aylık faaliyet kârı tahsil edilen nakit anlamına gelmez." );
+        detail.HesaplamaNotlari.Add("GİDERLER: Değişken giderler Gider.Tarih değerine göre, sabit giderler ise SabitGiderTutarGecmisi kayıtlarında o ay için geçerli tutara ve dönemle örtüşen gün sayısına göre hesaplanır." );
+        detail.HesaplamaNotlari.Add("FAALİYET KÂRI: KomisyonGeliri - DegiskenGider - SabitGider. Vergi, diğer gelir, ev sahibine ödenecek borç ve tahsilat durumları dahil değildir. Faaliyet kâr marjı, faaliyet kârı / komisyon geliridir." );
+        detail.HesaplamaNotlari.Add("EFEKTİF KOMİSYON ORANI: Toplam kayıtlı komisyon / net kiralama hacmi × 100. Rezervasyon başına oranların basit ortalaması değildir." );
+        detail.HesaplamaNotlari.Add("VİLLA VE BÖLGE SIRALAMALARI: Onay dönemindeki rezervasyon sayısı, toplam satılan gece, kiralama hacmi ve komisyona göredir. Villa doğrudan katkısı = villa komisyonu - villaya bağlanmış değişken gider; ortak sabit gideri içermez." );
+        detail.HesaplamaNotlari.Add("REZERVASYON OLUŞTURMA VE İPTAL ANALİZİ: Rapor döneminde CreatedAt ile açılmış rezervasyonlar sayılır; iptal oranı bunların rapor oluşturulduğundaki güncel iptal statüsüne bakar. İptalin fiilen gerçekleştiği tarih esas alınmaz." );
+        detail.HesaplamaNotlari.Add("ORTALAMA REZERVASYON ÖN SÜRESİ: Rapor döneminde oluşturulan, halen onaylı/tamamlanmış rezervasyonlarda GirisTarihi - CreatedAt tarihi farkının gün ortalamasıdır." );
+        detail.HesaplamaNotlari.Add("DOLULUK BENZERİ ORAN: Rapor dönemine düşen acente konaklama geceleri / güncel portföy villa sayısı × rapor gün sayısı. Başka acentelerin satışları, iCal blokeleri ve satılamayan günler bilinmediğinden gerçek doluluk değildir." );
+        detail.HesaplamaNotlari.Add("KAPASİTE BAŞINA HACİM: Konaklama dönemine orantılanmış net konaklama hacmi / teorik villa-gece kapasitesidir. Onay ayı hacmiyle karıştırılmamalıdır." );
+        detail.HesaplamaNotlari.Add("GELECEK 30/60/90 GÜN: Rapor tarih aralığından bağımsızdır; rapor oluşturulurken bugünden itibaren giriş yapacak halen onaylı/tamamlanmış rezervasyonların tüm gece, hacim ve komisyonunu öngörü olarak gösterir. Gelecekte kesinleşecek tahsilat garantisi değildir." );
+        detail.HesaplamaNotlari.Add("KÂRLILIK EŞİĞİ: Aylık ortalama sabit gider / efektif komisyon oranı kullanılarak yaklaşık gerekli aylık kiralama hacmi hesaplanır. Değişken giderleri, vergileri ve diğer maliyetleri içermeyen kaba bir eşiktir." );
+        detail.HesaplamaNotlari.Add("ZAMAN DİLİMİ VE ONAY TARİHİ: OnayTarihiUtc UTC anından Europe/Istanbul yerel takvim gününe çevrilir. OnayTarihiUtc boş olan geçmiş kayıtlar onay tarihli satışlara dahil edilmez, fakat konaklama döneminin gecelerinde yer alabilir." );
+        detail.HesaplamaNotlari.Add("RAPOR SNAPSHOT: Oluşturulan rapor hesaplandığı andaki verilerle saklanır. Sonraki rezervasyon iptali, gider veya komisyon değişikliği eski raporu otomatik değiştirmez; yeni rapor gerekir." );
+        if (filtered) detail.HesaplamaNotlari.Add("Villa/bölge filtresinde genel ofis ve ortak sabit giderler keyfî dağıtılmaz. Yalnızca seçilen villaya bağlanmış değişken giderler eklenir; bu durumda faaliyet kârı kurum genelindeki kârla doğrudan karşılaştırılamaz." );
         return detail;
     }
 

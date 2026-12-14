@@ -25,11 +25,15 @@ public sealed class RaporOzetDto
     public decimal EfektifKomisyonOrani => KiralamaHacmi == 0 ? 0 : Math.Round(KomisyonGeliri / KiralamaHacmi * 100, 2);
     public int OnayliRezervasyonSayisi { get; set; }
     public int OnayliRezervasyonToplamGece { get; set; }
-    public int SatilanGece { get; set; }
+    public int SatilanGece { get; set; } // Onay tarihinde satılan toplam gece
+    public int KonaklamaDonemiSatilanGece { get; set; } // Rapor dönemiyle çakışan konaklama geceleri
+    public int KonaklamaDonemiRezervasyonSayisi { get; set; } // Rapor döneminde en az bir konaklama gecesi olan rezervasyon
     public decimal KonaklamaDonemiHacmi { get; set; }
     public decimal OrtalamaRezervasyonBedeli => OnayliRezervasyonSayisi == 0 ? 0 : Math.Round(KiralamaHacmi / OnayliRezervasyonSayisi, 2);
-    public decimal OrtalamaKonaklamaSuresi => OnayliRezervasyonSayisi == 0 ? 0 : Math.Round((decimal)OnayliRezervasyonToplamGece / OnayliRezervasyonSayisi, 2);
-    public decimal ADR => SatilanGece == 0 ? 0 : Math.Round(KonaklamaDonemiHacmi / SatilanGece, 2);
+    // Satışın onaylandığı ay değil; rapor aralığına düşen konaklama geceleri baz alınır.
+    public decimal OrtalamaKonaklamaSuresi => KonaklamaDonemiRezervasyonSayisi == 0 ? 0 :
+        Math.Round((decimal)KonaklamaDonemiSatilanGece / KonaklamaDonemiRezervasyonSayisi, 2);
+    public decimal ADR => KonaklamaDonemiSatilanGece == 0 ? 0 : Math.Round(KonaklamaDonemiHacmi / KonaklamaDonemiSatilanGece, 2);
 }
 
 public sealed class RaporAylikDto
@@ -40,7 +44,11 @@ public sealed class RaporAylikDto
     public decimal DegiskenGider { get; set; }
     public decimal SabitGider { get; set; }
     public decimal FaaliyetKari => Komisyon - DegiskenGider - SabitGider;
-    public int SatilanGece { get; set; }
+    public int SatilanGece { get; set; } // O ay onaylanan rezervasyonların tüm geceleri
+    public int KonaklamaDonemiGece { get; set; } // O ay içinde gerçekleşen konaklama geceleri
+    public int KonaklamaDonemiRezervasyonSayisi { get; set; } // O ayda en az bir konaklama gecesi olan rezervasyonlar
+    public decimal OrtalamaKonaklamaSuresi => KonaklamaDonemiRezervasyonSayisi == 0 ? 0 :
+        Math.Round((decimal)KonaklamaDonemiGece / KonaklamaDonemiRezervasyonSayisi, 2);
 }
 
 public sealed class RaporVillaDto
@@ -49,13 +57,14 @@ public sealed class RaporVillaDto
     public string EmlakAdi { get; set; } = "";
     public string BolgeAdi { get; set; } = "";
     public int RezervasyonSayisi { get; set; }
-    public int SatilanGece { get; set; }
+    public int SatilanGece { get; set; } // Onay tarihinde satılan gece
+    public int KonaklamaDonemiSatilanGece { get; set; }
     public decimal KonaklamaDonemiHacmi { get; set; }
     public decimal KiralamaHacmi { get; set; }
     public decimal Komisyon { get; set; }
     public decimal DogrudanGider { get; set; }
     public decimal DogrudanKatki => Komisyon - DogrudanGider;
-    public decimal ADR => SatilanGece == 0 ? 0 : Math.Round(KonaklamaDonemiHacmi / SatilanGece, 2);
+    public decimal ADR => KonaklamaDonemiSatilanGece == 0 ? 0 : Math.Round(KonaklamaDonemiHacmi / KonaklamaDonemiSatilanGece, 2);
 }
 
 public sealed class RaporBolgeDto
