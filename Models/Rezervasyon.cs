@@ -17,7 +17,7 @@ public class Rezervasyon
 
     public int KisiSayisi { get; set; }
 
-    // Konaklama + uygulanan temizlik ücreti
+    //Sadece Konaklama 
     public decimal ToplamFiyat { get; set; }
 
     // Rezervasyon oluşturulurken uygulanan temizlik ücreti
