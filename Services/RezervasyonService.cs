@@ -13,17 +13,19 @@ public class RezervasyonService
     private readonly RezervasyonRepository _repository;
     private readonly EmlakFiyatRepository _fiyatRepository;
     private readonly EmlakTakvimLock _takvimLock;
+    private readonly SmsAutomationService _smsAutomation;
 
     public RezervasyonService(
         AppDbContext context,
         RezervasyonRepository repository,
         EmlakFiyatRepository fiyatRepository,
-        EmlakTakvimLock takvimLock)
+        EmlakTakvimLock takvimLock, SmsAutomationService smsAutomation)
     {
         _context = context;
         _repository = repository;
         _fiyatRepository = fiyatRepository;
         _takvimLock = takvimLock;
+        _smsAutomation = smsAutomation;
     }
 
     public Task<List<Rezervasyon>> GetAllAsync()
@@ -483,7 +485,8 @@ public async Task<bool> UpdateAsync(
     
 public async Task<bool> ChangeStatusAsync(
     int id,
-    RezervasyonDurumu durum)
+    RezervasyonDurumu durum,
+    bool? smsGonderilsinMi = null)
 {
     if (!Enum.IsDefined(typeof(RezervasyonDurumu), durum))
         throw new ArgumentException(
@@ -620,6 +623,35 @@ public async Task<bool> ChangeStatusAsync(
 
     rezervasyon.Durum = durum;
     rezervasyon.UpdatedAt = now;
+    
+    
+    // Gerçek bir onay işlemi gerçekleşiyorsa
+    if (durum == RezervasyonDurumu.Onaylandi)
+    {
+        // SMS için villa ve müşteri bilgilerini hazırla.
+        // Bu alan adlarını Rezervasyon modelinle eşleştireceğiz.
+
+        var emlak = await _context.Emlaklar
+            .AsNoTracking()
+            .FirstOrDefaultAsync(e =>
+                e.Id == rezervasyon.EmlakId);
+
+        if (emlak == null)
+            throw new InvalidOperationException(
+                "Rezervasyona ait emlak bulunamadı.");
+
+        await _smsAutomation.QueueOnApprovalAsync(
+            new SmsRezervasyonBilgisi(
+                RezervasyonId: rezervasyon.Id,
+                MusteriTelefon: rezervasyon.Telefon,
+                MusteriAdi: rezervasyon.MusteriAd,
+                VillaAdi: emlak.EmlakAdı,
+                Giris: rezervasyon.GirisTarihi,
+                Cikis: rezervasyon.CikisTarihi
+            ),
+            smsGonderilsinMi
+        );
+    }
 
     await _context.SaveChangesAsync();
 

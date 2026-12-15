@@ -161,7 +161,7 @@ public class RezervasyonController : ControllerBase
         try
         {
             bool updated = await _service.ChangeStatusAsync(
-                id, request.Durum);
+                id, request.Durum,request.SmsGonderilsinMi);
 
             return updated ? NoContent() : NotFound();
         }

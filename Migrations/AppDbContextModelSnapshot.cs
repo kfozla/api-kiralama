@@ -1246,6 +1246,94 @@ namespace api_kiralama.Migrations
                     b.ToTable("SikcaSorulanSorular");
                 });
 
+            modelBuilder.Entity("api_kiralama.Models.SmsAyarlari", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("Aktif")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("OnayMesajSablonu")
+                        .IsRequired()
+                        .HasMaxLength(1800)
+                        .HasColumnType("varchar(1800)");
+
+                    b.Property<bool>("OnayOtomatikGonder")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<DateTime>("UpdatedUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("SmsAyarlari");
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.SmsGonderim", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("DenemeSayisi")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Durum")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("varchar(24)");
+
+                    b.Property<string>("Hata")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<DateTime?>("IslemeAlinmaUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("JobId")
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<string>("Mesaj")
+                        .IsRequired()
+                        .HasMaxLength(2500)
+                        .HasColumnType("varchar(2500)");
+
+                    b.Property<string>("OlayAnahtari")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("varchar(60)");
+
+                    b.Property<DateTime>("OlusturulmaUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("RezervasyonId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("TamamlanmaUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Telefon")
+                        .IsRequired()
+                        .HasMaxLength(25)
+                        .HasColumnType("varchar(25)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Durum", "Id");
+
+                    b.HasIndex("RezervasyonId", "OlayAnahtari")
+                        .IsUnique();
+
+                    b.ToTable("SmsGonderimler");
+                });
+
             modelBuilder.Entity("api_kiralama.Models.User", b =>
                 {
                     b.Property<int>("Id")
