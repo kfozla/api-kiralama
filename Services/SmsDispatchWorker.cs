@@ -49,6 +49,31 @@ public sealed class SmsDispatchWorker : BackgroundService
                     .SetProperty(x => x.DenemeSayisi, x => x.DenemeSayisi + 1), ct);
             if (claimed != 1) continue;
             var row = await db.Set<SmsGonderim>().SingleAsync(x => x.Id == id, ct);
+            // Validate again at send-time: a cancelled/changed reservation must not
+            // receive a stale check-in/check-out reminder, including queued SMS.
+            var rez = await db.Rezervasyonlar.AsNoTracking()
+                .Where(x => x.Id == row.RezervasyonId)
+                .Select(x => new { x.Durum, x.GirisTarihi, x.CikisTarihi })
+                .FirstOrDefaultAsync(ct);
+            bool valid = rez != null;
+            if (valid && row.OlayAnahtari == "REZERVASYON_ONAY_V1")
+                valid = rez!.Durum == RezervasyonDurumu.Onaylandi || rez.Durum == RezervasyonDurumu.Tamamlandi;
+            if (valid && row.OlayAnahtari == "REZERVASYON_IPTAL_V1")
+                valid = rez!.Durum == RezervasyonDurumu.IptalEdildi;
+            if (valid && row.OlayAnahtari.StartsWith("GIRIS_"))
+                valid = (rez!.Durum == RezervasyonDurumu.Onaylandi || rez.Durum == RezervasyonDurumu.Tamamlandi)
+                    && row.OlayAnahtari == "GIRIS_" + rez.GirisTarihi.ToString("yyyyMMdd");
+            if (valid && row.OlayAnahtari.StartsWith("CIKIS_"))
+                valid = (rez!.Durum == RezervasyonDurumu.Onaylandi || rez.Durum == RezervasyonDurumu.Tamamlandi)
+                    && row.OlayAnahtari == "CIKIS_" + rez.CikisTarihi.ToString("yyyyMMdd");
+            if (!valid)
+            {
+                row.Durum = "Failed";
+                row.Hata = "Rezervasyon durumu veya hatirlatma tarihi degisti. Gonderim iptal edildi.";
+                row.TamamlanmaUtc = DateTime.UtcNow;
+                await db.SaveChangesAsync(ct);
+                continue;
+            }
             SmsApiResult result;
             try { result = await sms.SendAsync(row.Telefon, row.Mesaj, "goksoft-sms-" + row.Id, ct); }
             catch (Exception ex) { _logger.LogWarning(ex, "SMS beklenmeyen belirsiz sonuc, id={SmsId}", id); result = new(false, null, "Beklenmeyen API hatasi; manuel kontrol gerekli", true); }

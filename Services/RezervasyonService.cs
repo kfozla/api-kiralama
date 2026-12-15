@@ -483,6 +483,7 @@ public async Task<bool> UpdateAsync(
 
 
     
+
 public async Task<bool> ChangeStatusAsync(
     int id,
     RezervasyonDurumu durum,
@@ -510,11 +511,11 @@ public async Task<bool> ChangeStatusAsync(
     if (rezervasyon == null)
         return false;
 
-    // Başka bir işlem sırasında emlak değiştirilmişse
     if (rezervasyon.EmlakId != mevcut.EmlakId)
         throw new InvalidOperationException(
             "Rezervasyonun emlak bilgisi değişmiş.");
 
+    // Aynı duruma yeniden geçiş yapılırsa SMS tekrar gönderilmez.
     if (rezervasyon.Durum == durum)
     {
         await transaction.CommitAsync();
@@ -540,10 +541,15 @@ public async Task<bool> ChangeStatusAsync(
             "Yalnızca onaylı rezervasyon tamamlanabilir.");
     }
 
+    // SMS için eski rezervasyon durumunu saklıyoruz.
+    var eskiDurum = rezervasyon.Durum;
+
     var mevcutBloke = await _context.Set<EmlakBlokeTarih>()
         .FirstOrDefaultAsync(b => b.RezervasyonId == id);
 
+    // ===================================================
     // 1. REZERVASYON ONAYLANDI
+    // ===================================================
     if (durum == RezervasyonDurumu.Onaylandi)
     {
         bool blokeCakismasi = await HasBlockConflictAsync(
@@ -557,9 +563,6 @@ public async Task<bool> ChangeStatusAsync(
                 "Bu tarih aralığı bloke edilmiş. " +
                 "Rezervasyon onaylanamaz.");
 
-        // Diğer aktif rezervasyonlarla çakışma kontrolü.
-        // HasConflictAsync metodunun kendi rezervasyonunu
-        // hariç tuttuğunu doğrulamalıyız.
         bool rezervasyonCakismasi =
             await _repository.HasConflictAsync(
                 rezervasyon.EmlakId,
@@ -587,8 +590,6 @@ public async Task<bool> ChangeStatusAsync(
         }
         else
         {
-            // Normalde bu dala girilmez; ancak eski bir
-            // kayıt varsa doğru tarihlerle eşitle.
             mevcutBloke.BaslangicTarihi =
                 rezervasyon.GirisTarihi;
 
@@ -597,7 +598,9 @@ public async Task<bool> ChangeStatusAsync(
         }
     }
 
+    // ===================================================
     // 2. REZERVASYON İPTAL EDİLDİ
+    // ===================================================
     if (durum == RezervasyonDurumu.IptalEdildi)
     {
         if (mevcutBloke != null)
@@ -607,14 +610,13 @@ public async Task<bool> ChangeStatusAsync(
         }
     }
 
-    
+    // ===================================================
     // 3. REZERVASYON TAMAMLANDI
-    // Bloke kaydını koruyoruz; ek işlem yok.
+    // Bloke korunuyor.
+    // ===================================================
 
     var now = DateTime.UtcNow;
 
-    // Rezervasyon ilk kez onaylandığında
-    // komisyonun kazanıldığı zamanı kaydet.
     if (durum == RezervasyonDurumu.Onaylandi &&
         rezervasyon.OnayTarihiUtc == null)
     {
@@ -623,14 +625,23 @@ public async Task<bool> ChangeStatusAsync(
 
     rezervasyon.Durum = durum;
     rezervasyon.UpdatedAt = now;
-    
-    
-    // Gerçek bir onay işlemi gerçekleşiyorsa
-    if (durum == RezervasyonDurumu.Onaylandi)
-    {
-        // SMS için villa ve müşteri bilgilerini hazırla.
-        // Bu alan adlarını Rezervasyon modelinle eşleştireceğiz.
 
+    // ===================================================
+    // 4. SMS BİLGİLERİNİ HAZIRLA
+    // Yalnızca onay veya iptal sırasında.
+    // ===================================================
+
+    bool onayIslemi =
+        durum == RezervasyonDurumu.Onaylandi &&
+        eskiDurum == RezervasyonDurumu.Beklemede;
+
+    bool iptalIslemi =
+        durum == RezervasyonDurumu.IptalEdildi &&
+        (eskiDurum == RezervasyonDurumu.Beklemede ||
+         eskiDurum == RezervasyonDurumu.Onaylandi);
+
+    if (onayIslemi || iptalIslemi)
+    {
         var emlak = await _context.Emlaklar
             .AsNoTracking()
             .FirstOrDefaultAsync(e =>
@@ -640,26 +651,52 @@ public async Task<bool> ChangeStatusAsync(
             throw new InvalidOperationException(
                 "Rezervasyona ait emlak bulunamadı.");
 
-        await _smsAutomation.QueueOnApprovalAsync(
-            new SmsRezervasyonBilgisi(
-                RezervasyonId: rezervasyon.Id,
-                MusteriTelefon: rezervasyon.Telefon,
-                MusteriAdi: rezervasyon.MusteriAd,
-                VillaAdi: emlak.EmlakAdı,
-                Giris: rezervasyon.GirisTarihi,
-                Cikis: rezervasyon.CikisTarihi
-            ),
-            smsGonderilsinMi
+        var smsBilgisi = new SmsRezervasyonBilgisi(
+            RezervasyonId: rezervasyon.Id,
+            MusteriTelefon: rezervasyon.Telefon,
+            MusteriAdi: (
+                $"{rezervasyon.MusteriAd} " +
+                $"{rezervasyon.MusteriSoyad}"
+            ).Trim(),
+            VillaAdi: emlak.EmlakAdı,
+            Giris: rezervasyon.GirisTarihi,
+            Cikis: rezervasyon.CikisTarihi
         );
+
+        // ===============================================
+        // 5. REZERVASYON ONAY SMS
+        // ===============================================
+        if (onayIslemi)
+        {
+            await _smsAutomation.QueueOnApprovalAsync(
+                smsBilgisi,
+                smsGonderilsinMi
+            );
+        }
+
+        // ===============================================
+        // 6. REZERVASYON İPTAL SMS
+        // ===============================================
+        if (iptalIslemi)
+        {
+            await _smsAutomation.QueueOnCancellationAsync(
+                smsBilgisi,
+                smsGonderilsinMi
+            );
+        }
     }
 
-    await _context.SaveChangesAsync();
+    // ===================================================
+    // 7. VERİTABANI İŞLEMLERİNİ KAYDET
+    // ===================================================
 
+    await _context.SaveChangesAsync();
 
     await transaction.CommitAsync();
 
     return true;
 }
+
 
 
     public async Task<bool> CheckAvailabilityAsync(

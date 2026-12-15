@@ -597,6 +597,9 @@ public class AppDbContext:DbContext
         {
             e.HasKey(x => x.Id);
             e.Property(x => x.OnayMesajSablonu).HasMaxLength(1800).IsRequired();
+            e.Property(x => x.IptalMesajSablonu).HasMaxLength(1800).IsRequired();
+            e.Property(x => x.GirisMesajSablonu).HasMaxLength(1800).IsRequired();
+            e.Property(x => x.CikisMesajSablonu).HasMaxLength(1800).IsRequired();
         });
         modelBuilder.Entity<SmsGonderim>(e =>
         {

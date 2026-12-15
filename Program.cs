@@ -224,6 +224,7 @@ public class Program
                 sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<NetgsmOptions>>()));
         builder.Services.AddScoped<SmsAutomationService>();
         builder.Services.AddHostedService<SmsDispatchWorker>();
+        builder.Services.AddHostedService<SmsReminderWorker>();
 
 
 
