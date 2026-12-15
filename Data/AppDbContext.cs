@@ -63,6 +63,10 @@ public class AppDbContext:DbContext
     
     public DbSet<OlusturulanRapor> OlusturulanRaporlar
         => Set<OlusturulanRapor>();
+    
+    
+    public DbSet<SmsAyarlari> SmsAyarlari => Set<SmsAyarlari>();
+    public DbSet<SmsGonderim> SmsGonderimler => Set<SmsGonderim>();
 
 
 
@@ -587,6 +591,24 @@ public class AppDbContext:DbContext
             entity.Property(x => x.FiltrelerJson).HasColumnType("longtext");
             entity.Property(x => x.RaporVerisiJson).HasColumnType("longtext");
             entity.HasIndex(x => x.OlusturulmaTarihiUtc);
+        });
+        
+        modelBuilder.Entity<SmsAyarlari>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.OnayMesajSablonu).HasMaxLength(1800).IsRequired();
+        });
+        modelBuilder.Entity<SmsGonderim>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.RezervasyonId, x.OlayAnahtari }).IsUnique();
+            e.HasIndex(x => new { x.Durum, x.Id });
+            e.Property(x => x.Telefon).HasMaxLength(25).IsRequired();
+            e.Property(x => x.Mesaj).HasMaxLength(2500).IsRequired();
+            e.Property(x => x.Durum).HasMaxLength(24).IsRequired();
+            e.Property(x => x.OlayAnahtari).HasMaxLength(60).IsRequired();
+            e.Property(x => x.JobId).HasMaxLength(100);
+            e.Property(x => x.Hata).HasMaxLength(500);
         });
         
         modelBuilder.ConfigureWhatsApp();
