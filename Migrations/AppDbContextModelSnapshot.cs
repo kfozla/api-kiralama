@@ -1257,6 +1257,42 @@ namespace api_kiralama.Migrations
                     b.Property<bool>("Aktif")
                         .HasColumnType("tinyint(1)");
 
+                    b.Property<bool>("CikisHatirlatmaAktif")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<int>("CikisHatirlatmaGunOnce")
+                        .HasColumnType("int");
+
+                    b.Property<TimeSpan>("CikisHatirlatmaSaat")
+                        .HasColumnType("time(6)");
+
+                    b.Property<string>("CikisMesajSablonu")
+                        .IsRequired()
+                        .HasMaxLength(1800)
+                        .HasColumnType("varchar(1800)");
+
+                    b.Property<bool>("GirisHatirlatmaAktif")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<int>("GirisHatirlatmaGunOnce")
+                        .HasColumnType("int");
+
+                    b.Property<TimeSpan>("GirisHatirlatmaSaat")
+                        .HasColumnType("time(6)");
+
+                    b.Property<string>("GirisMesajSablonu")
+                        .IsRequired()
+                        .HasMaxLength(1800)
+                        .HasColumnType("varchar(1800)");
+
+                    b.Property<string>("IptalMesajSablonu")
+                        .IsRequired()
+                        .HasMaxLength(1800)
+                        .HasColumnType("varchar(1800)");
+
+                    b.Property<bool>("IptalOtomatikGonder")
+                        .HasColumnType("tinyint(1)");
+
                     b.Property<string>("OnayMesajSablonu")
                         .IsRequired()
                         .HasMaxLength(1800)

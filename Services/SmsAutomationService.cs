@@ -54,6 +54,53 @@ public sealed class SmsAutomationService
         await _db.SaveChangesAsync(ct);
         return true;
     }
+    // Must be called BEFORE cancellation transaction commit. Reservation data is the
+    // original reservation (before status change); only a real transition triggers it.
+    public async Task<bool> QueueOnCancellationAsync(
+        SmsRezervasyonBilgisi reservation, bool? smsGonderilsinMi,
+        CancellationToken ct = default)
+    {
+        var settings = await GetSettingsAsync(ct);
+        if (!settings.Aktif || !(smsGonderilsinMi ?? settings.IptalOtomatikGonder)) return false;
+        return await QueueAsync(reservation, "REZERVASYON_IPTAL_V1", settings.IptalMesajSablonu, ct);
+    }
+
+    // The reminder scheduler calls this with the reservation's ACTUAL current dates.
+    public async Task<bool> QueueReminderAsync(SmsRezervasyonBilgisi reservation,
+        bool isCheckIn, DateOnly targetDate, CancellationToken ct = default)
+    {
+        var settings = await GetSettingsAsync(ct);
+        if (!settings.Aktif) return false;
+        if (isCheckIn ? !settings.GirisHatirlatmaAktif : !settings.CikisHatirlatmaAktif) return false;
+        string key = (isCheckIn ? "GIRIS_" : "CIKIS_") + targetDate.ToString("yyyyMMdd");
+        return await QueueAsync(reservation, key,
+            isCheckIn ? settings.GirisMesajSablonu : settings.CikisMesajSablonu, ct);
+    }
+
+    private async Task<bool> QueueAsync(SmsRezervasyonBilgisi r, string key, string template, CancellationToken ct)
+    {
+        var phone = NormalizePhone(r.MusteriTelefon);
+        if (phone is null) return false;
+        bool exists = await _db.Set<SmsGonderim>().AnyAsync(
+            x => x.RezervasyonId == r.RezervasyonId && x.OlayAnahtari == key, ct);
+        if (exists) return false;
+        string text = Render(template, r);
+        if (text.Length > 1800) throw new InvalidOperationException("SMS mesaji cok uzun.");
+        _db.Set<SmsGonderim>().Add(new SmsGonderim {
+            RezervasyonId = r.RezervasyonId, OlayAnahtari = key,
+            Telefon = phone, Mesaj = text
+        });
+        await _db.SaveChangesAsync(ct);
+        return true;
+    }
+
+    private static string Render(string template, SmsRezervasyonBilgisi r) => template
+        .Replace("{Musteri}", r.MusteriAdi ?? "")
+        .Replace("{Villa}", r.VillaAdi ?? "")
+        .Replace("{Giris}", r.Giris.ToString("dd.MM.yyyy"))
+        .Replace("{Cikis}", r.Cikis.ToString("dd.MM.yyyy"))
+        .Replace("{RezervasyonNo}", r.RezervasyonId.ToString());
+
     public static string? NormalizePhone(string? number)
     {
         if (string.IsNullOrWhiteSpace(number)) return null;
