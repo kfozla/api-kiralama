@@ -6,10 +6,17 @@ public class TopluFiyatRequest : TopluSecim {
  public DateOnly BaslangicTarihi {get;set;} public DateOnly BitisTarihi {get;set;}
  public string Mod {get;set;} = "sabit"; public decimal Deger {get;set;}
 }
-public class TopluTakvimRequest : TopluSecim {
- public DateOnly BaslangicTarihi {get;set;} public DateOnly BitisTarihi {get;set;}
- [MaxLength(1000)] public string? Aciklama {get;set;} public bool CakisanlariAtla {get;set;}
+public class TopluTakvimRequest : TopluSecim
+{
+ public DateOnly BaslangicTarihi { get; set; }
+ public DateOnly BitisTarihi { get; set; }
+ [MaxLength(1000)]
+ public string? Aciklama { get; set; }
+ public string Islem { get; set; } = "bloke";
+ public decimal? IndirimYuzdesi { get; set; }
+ public bool CakisanlariAtla { get; set; }
 }
+
 public class TopluDuzenlemeRequest : TopluSecim {
  [Range(1,int.MaxValue)] public int? EmlakSahibiId {get;set;}
  [Range(1,int.MaxValue)] public int? BolgeId {get;set;}
@@ -34,3 +41,5 @@ public class TopluDuzenlemeRequest : TopluSecim {
 }
 public record TopluVilla(int Id,string Ad);
 public record TopluCakisma(int EmlakId,string EmlakAdi,string Neden,DateOnly Baslangic,DateOnly Bitis);
+
+

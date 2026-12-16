@@ -25,6 +25,43 @@ public class EmlakTopluTakvimService
         TopluIslemOrtak.Tarih(request.BaslangicTarihi, request.BitisTarihi);
         var villas = await TopluIslemOrtak.Villalar(_context, ids, cancellationToken);
         var names = villas.ToDictionary(v => v.Id, v => v.Ad);
+        var conflicts = new List<TopluCakisma>();
+
+        if (request.Islem == "indirim")
+        {
+            var yuzde = request.IndirimYuzdesi;
+            if (!yuzde.HasValue || yuzde.Value <= 0 || yuzde.Value >= 100 ||
+                decimal.Round(yuzde.Value, 2) != yuzde.Value)
+            {
+                throw new ArgumentException("İndirim yüzdesi 0 ile 100 arasında (hariç) ve en fazla iki ondalık basamaklı olmalıdır.");
+            }
+
+            var indirimler = await _context.Set<EmlakIndirim>()
+                .AsNoTracking()
+                .Where(x => ids.Contains(x.EmlakId)
+                    && x.BaslangicTarihi < request.BitisTarihi
+                    && x.BitisTarihi > request.BaslangicTarihi)
+                .OrderBy(x => x.Id)
+                .ToListAsync(cancellationToken);
+
+            foreach (var indirim in indirimler)
+            {
+                conflicts.Add(new TopluCakisma(
+                    indirim.EmlakId,
+                    names[indirim.EmlakId],
+                    $"Mevcut takvim indirimi (%{indirim.IndirimYuzdesi})",
+                    indirim.BaslangicTarihi,
+                    indirim.BitisTarihi));
+            }
+
+            return (villas, conflicts);
+        }
+
+        if (request.Islem != "bloke")
+        {
+            throw new ArgumentException("Geçersiz takvim işlemi.");
+        }
+
         var blocks = await _context.EmlakBlokeTarihler
             .AsNoTracking()
             .Where(b => ids.Contains(b.EmlakId) 
@@ -32,8 +69,6 @@ public class EmlakTopluTakvimService
                 && b.BitisTarihi > request.BaslangicTarihi)
             .OrderBy(b => b.Id)
             .ToListAsync(cancellationToken);
-        var conflicts = new List<TopluCakisma>();
-
         foreach (var block in blocks)
         {
             var reason = "Manuel bloke";
@@ -80,6 +115,8 @@ public class EmlakTopluTakvimService
         request.BaslangicTarihi,
         request.BitisTarihi,
         request.Aciklama,
+        request.Islem,
+        request.IndirimYuzdesi,
         v,
         c
     };
@@ -90,6 +127,8 @@ public class EmlakTopluTakvimService
         var cakisanIds = cakismalar.Select(x => x.EmlakId).ToHashSet();
         return new
         {
+            islem = request.Islem,
+            indirimYuzdesi = request.IndirimYuzdesi,
             villalar,
             cakismalar,
             uygun = villalar.Where(x => !cakisanIds.Contains(x.Id)),
@@ -111,15 +150,39 @@ public class EmlakTopluTakvimService
         var uygunIds = ids.Where(id => !cakisanIds.Contains(id)).ToArray();
         if (uygunIds.Length == 0)
             throw new InvalidOperationException("Uygun villa yok.");
-        _context.EmlakBlokeTarihler.AddRange(uygunIds.Select(id => new EmlakBlokeTarih
+        if (request.Islem == "indirim")
         {
-            EmlakId = id,
-            BaslangicTarihi = request.BaslangicTarihi,
-            BitisTarihi = request.BitisTarihi,
-            Aciklama = request.Aciklama,
-            RezervasyonId = null,
-            IcalEtkinlikId = null
-        }));
+            foreach (var id in uygunIds)
+            {
+                var indirim = new EmlakIndirim
+                {
+                    EmlakId = id,
+                    BaslangicTarihi = request.BaslangicTarihi,
+                    BitisTarihi = request.BitisTarihi,
+                    IndirimYuzdesi = request.IndirimYuzdesi!.Value
+                };
+
+                _context.Set<EmlakIndirim>().Add(indirim);
+            }
+        }
+        else
+        {
+            foreach (var id in uygunIds)
+            {
+                var bloke = new EmlakBlokeTarih
+                {
+                    EmlakId = id,
+                    BaslangicTarihi = request.BaslangicTarihi,
+                    BitisTarihi = request.BitisTarihi,
+                    Aciklama = request.Aciklama,
+                    RezervasyonId = null,
+                    IcalEtkinlikId = null
+                };
+
+                _context.EmlakBlokeTarihler.Add(bloke);
+            }
+        }
+
         await _context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new
