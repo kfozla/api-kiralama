@@ -8,6 +8,7 @@ using api_kiralama.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using System.Data;
+using System.Text.Json;
 
 namespace api_kiralama.Services;
 
@@ -132,7 +133,7 @@ public sealed class PortfoyExcelService
         return validated.Preview;
     }
 
-    public async Task<PortfoyImportResult> ConfirmAsync(IFormFile file, string sha256, CancellationToken ct = default)
+    public async Task<PortfoyImportResult> ConfirmAsync(IFormFile file, string sha256, string seciliSatirlar, CancellationToken ct = default)
     {
         var bytes = await ReadFileAsync(file, ct);
         string actualHash = Convert.ToHexString(SHA256.HashData(bytes));
@@ -140,18 +141,39 @@ public sealed class PortfoyExcelService
             !string.Equals(actualHash, sha256, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Onizlenen Excel dosyasi ile onaylanan dosya ayni degil.");
 
+        // Excel row numbers (1-indexed), e.g. [2,4,7]. Invalid or duplicate indices are rejected.
+        List<int>? chosen;
+        try { chosen = JsonSerializer.Deserialize<List<int>>(seciliSatirlar ?? ""); }
+        catch (JsonException) { throw new ArgumentException("Secili satirlar gecerli bir JSON dizisi olmali."); }
+        if (chosen is null || chosen.Count == 0 || chosen.Count > MaxImportRows ||
+            chosen.Any(x => x < 2) || chosen.Distinct().Count() != chosen.Count)
+            throw new ArgumentException("En az bir gecerli Excel satiri secin. Tekrarli satir gondermeyin.");
+
+        // Revalidate under the transaction, including database duplicates and region mappings.
+        // This keeps skipped rows out of the insert while preserving atomicity for chosen rows.
         await using var trx = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
-        var (preview, toCreate) = await ValidateAsync(bytes, ct);
-        if (preview.HataliSatir > 0)
-            throw new InvalidOperationException("Excel dosyasinda hatali satirlar var. Hicbir villa eklenmedi.");
-        if (toCreate.Count == 0)
-            throw new ArgumentException("Excel dosyasinda eklenecek villa yok.");
+        var (preview, validatedVillas) = await ValidateAsync(bytes, ct);
+        var selected = chosen.ToHashSet();
+        var previewByRow = preview.Satirlar.ToDictionary(x => x.ExcelSatiri);
+        foreach (var rowNumber in chosen)
+        {
+            if (!previewByRow.TryGetValue(rowNumber, out var row))
+                throw new ArgumentException($"Excel satiri {rowNumber} bulunamadi.");
+            if (!row.Gecerli)
+                throw new InvalidOperationException($"Excel satiri {rowNumber} hatali: {string.Join("; ", row.Hatalar)}");
+        }
+        var toCreate = validatedVillas.Where(x => selected.Contains(x.ExcelSatiri))
+            .Select(x => x.Villa).ToList();
+        if (toCreate.Count != chosen.Count)
+            throw new InvalidOperationException("Secim ile dogrulanan villa sayisi uyusmuyor.");
+
+        var now = DateTime.UtcNow;
         foreach (var villa in toCreate)
         {
             villa.Yayinda = false;
             villa.EmlakSahibiId = null;
-            villa.CreatedAt = DateTime.UtcNow;
-            villa.UpdatedAt = villa.CreatedAt;
+            villa.CreatedAt = now;
+            villa.UpdatedAt = now;
             villa.IsDeleted = false;
             villa.DeletedAt = null;
         }
@@ -161,7 +183,7 @@ public sealed class PortfoyExcelService
         return new(toCreate.Count, toCreate.Select(v => v.Id).ToList());
     }
 
-    private async Task<(PortfoyImportPreview Preview, List<Emlak> Villas)> ValidateAsync(byte[] bytes,
+    private async Task<(PortfoyImportPreview Preview, List<(int ExcelSatiri, Emlak Villa)> Villas)> ValidateAsync(byte[] bytes,
         CancellationToken ct)
     {
         using var stream = new MemoryStream(bytes);
@@ -179,7 +201,7 @@ public sealed class PortfoyExcelService
             .Select(x => new {x.EmlakAdı,x.BolgeId}).ToListAsync(ct);
         var names = existing.Select(x=>Key(x.BolgeId,x.EmlakAdı)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var rows = new List<PortfoyImportRow>();
-        var villas = new List<Emlak>();
+        var villas = new List<(int ExcelSatiri, Emlak Villa)>();
         for(int r=2;r<=last;r++)
         {
             if (Enumerable.Range(1,Columns.Length).All(c=>ws.Cell(r,c).IsEmpty())) continue;
@@ -253,7 +275,7 @@ public sealed class PortfoyExcelService
                 EmlakSahibiId=null,Yayinda=false
             };
             typeof(Emlak).GetProperty(nameof(Emlak.EmlakTipi))!.SetValue(item,enumValue);
-            villas.Add(item);
+            villas.Add((r, item));
         }
         string hash=Convert.ToHexString(SHA256.HashData(bytes));
         var result=new PortfoyImportPreview(hash,rows.Count,rows.Count(x=>x.Gecerli),

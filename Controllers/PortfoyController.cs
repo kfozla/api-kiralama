@@ -41,21 +41,13 @@ public sealed class PortfoyController : ControllerBase
     [HttpPost("import/onizleme")]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(6 * 1024 * 1024)]
-    public async Task<IActionResult> Preview(
-        IFormFile file,
-        CancellationToken ct)
-    {
-        return Ok(await _service.PreviewAsync(file, ct));
-    }
+    public async Task<IActionResult> Preview(IFormFile file, CancellationToken ct)
+        => Ok(await _service.PreviewAsync(file,ct));
 
     [HttpPost("import/onayla")]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(6 * 1024 * 1024)]
-    public async Task<IActionResult> Confirm(
-        IFormFile file,
-        [FromForm] string sha256,
-        CancellationToken ct)
-    {
-        return Ok(await _service.ConfirmAsync(file, sha256, ct));
-    }
+    public async Task<IActionResult> Confirm(IFormFile file,
+        [FromForm] string sha256, [FromForm] string seciliSatirlar, CancellationToken ct)
+        => Ok(await _service.ConfirmAsync(file,sha256,seciliSatirlar,ct));
 }
