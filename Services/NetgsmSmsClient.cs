@@ -1,3 +1,13 @@
+/*
+  prod varlar
+  
+Netgsm__Sandbox=false
+Netgsm__ProductionAllowed=true
+Netgsm__Sender=YUSUFGOKDAG
+Netgsm__ProductionApiKey=GERCEK_API_ANAHTARI
+*/
+
+
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -101,3 +111,5 @@ public sealed class NetgsmSmsClient : INetgsmSmsClient
         catch (Exception ex) when (ex is InvalidOperationException or JsonException) { return new(false, null, ex.Message); }
     }
 }
+
+
