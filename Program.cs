@@ -225,6 +225,10 @@ public class Program
         builder.Services.AddScoped<SmsAutomationService>();
         builder.Services.AddHostedService<SmsDispatchWorker>();
         builder.Services.AddHostedService<SmsReminderWorker>();
+        
+        
+        
+        builder.Services.AddScoped<PortfoyExcelService>();
 
 
 
