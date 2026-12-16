@@ -229,6 +229,10 @@ public class Program
         
         
         builder.Services.AddScoped<PortfoyExcelService>();
+        
+        builder.Services.AddScoped<EmlakTopluFiyatService>();
+        builder.Services.AddScoped<EmlakTopluDuzenlemeService>();
+        builder.Services.AddScoped<EmlakTopluTakvimService>();
 
 
 
