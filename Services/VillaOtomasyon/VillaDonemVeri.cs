@@ -61,22 +61,7 @@ internal static class VillaDonemVeri
                 if (prices.Count != 1)
                     continue;
 
-                var year = int.Parse(match.Groups["y2"].Value, CultureInfo.InvariantCulture);
-                if (!DateOnly.TryParseExact(
-                    $"{match.Groups["d2"].Value} {match.Groups["m2"].Value} {year}",
-                    "d MMMM yyyy", Tr, DateTimeStyles.AllowWhiteSpaces, out var last))
-                    continue;
-
-                var startYear = match.Groups["y1"].Success
-                    ? int.Parse(match.Groups["y1"].Value, CultureInfo.InvariantCulture) : year;
-                if (!DateOnly.TryParseExact(
-                    $"{match.Groups["d1"].Value} {match.Groups["m1"].Value} {startYear}",
-                    "d MMMM yyyy", Tr, DateTimeStyles.AllowWhiteSpaces, out var first))
-                    continue;
-
-                if (!match.Groups["y1"].Success && first > last && first.Year > 1)
-                    first = first.AddYears(-1);
-                if (first > last || last == DateOnly.MaxValue || last.DayNumber - first.DayNumber > 366)
+                if (!TryPrintedRange(match, out var first, out var last))
                     continue;
 
                 output.Add(new VillaFiyatDonemi
@@ -93,6 +78,136 @@ internal static class VillaDonemVeri
 
         return output.DistinctBy(x => (x.BaslangicTarihi, x.BitisTarihi, x.GecelikFiyat))
             .OrderBy(x => x.BaslangicTarihi).ToList();
+    }
+
+    private static bool TryPrintedRange(Match match, out DateOnly first, out DateOnly last)
+    {
+        first = default;
+        last = default;
+        if (!match.Success) return false;
+        var year = int.Parse(match.Groups["y2"].Value, CultureInfo.InvariantCulture);
+        if (!DateOnly.TryParseExact(
+            $"{match.Groups["d2"].Value} {match.Groups["m2"].Value} {year}",
+            "d MMMM yyyy", Tr, DateTimeStyles.AllowWhiteSpaces, out last)) return false;
+        var startYear = match.Groups["y1"].Success
+            ? int.Parse(match.Groups["y1"].Value, CultureInfo.InvariantCulture) : year;
+        if (!DateOnly.TryParseExact(
+            $"{match.Groups["d1"].Value} {match.Groups["m1"].Value} {startYear}",
+            "d MMMM yyyy", Tr, DateTimeStyles.AllowWhiteSpaces, out first)) return false;
+        if (!match.Groups["y1"].Success && first > last && first.Year > 1)
+            first = first.AddYears(-1);
+        return first <= last && last != DateOnly.MaxValue && last.DayNumber - first.DayNumber <= 366;
+    }
+
+    // Fiyat için kaynak metninde doğrulanabilir bir kayıt isteriz.
+    // Kaynakta bulunmayan "1 ... 14000" tipi takvim tahminleri kabul edilmez.
+    internal static List<VillaHamFiyat> ValidateAiPrices(IEnumerable<VillaHamFiyat> raw,
+        string source, List<string> warnings)
+    {
+        var accepted = new List<VillaHamFiyat>();
+        var rejected = 0;
+        var corrected = 0;
+        static string Flat(string value) => Regex.Replace(value, @"\s+", " ").Trim();
+        var flatSource = Flat(source);
+        foreach (var row in raw)
+        {
+            if (row == null || row.KaynakTuru is not ("donem_tablosu" or "api_donemi") ||
+                string.IsNullOrWhiteSpace(row.Kanit) || !TryDate(row.BaslangicTarihi, out var a) ||
+                !TryDate(row.BitisTarihi, out var b) || a > b)
+            { rejected++; continue; }
+            var proof = Flat(row.Kanit);
+            if (proof.Length > 2800 || proof.Contains("...") || proof.Contains('…') ||
+                !flatSource.Contains(proof, StringComparison.OrdinalIgnoreCase) ||
+                !Regex.IsMatch(proof, @"₺|\b(?:TRY|TL)\b", RegexOptions.IgnoreCase))
+            { rejected++; continue; }
+
+            var money = Regex.Matches(proof, @"(?<!\d)\d[\d.,]*(?!\d)").Cast<Match>();
+            if (!money.Any(m =>
+                (decimal.TryParse(m.Value, NumberStyles.Number, Tr, out var tr) && tr == row.Tutar) ||
+                (decimal.TryParse(m.Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var inv) && inv == row.Tutar)))
+            { rejected++; continue; }
+
+            // Türkçe açık tarih tablosunda bitiş tarihi, işaretli son gün.
+            // Tarih aralığını yeniden AI'a hesaplatma. Kaynak çıkış/hariç
+            // olduğunu açıkça söylüyorsa bu varsayım uygulanmaz.
+            var endKind = row.BitisTuru;
+            if (row.KaynakTuru == "donem_tablosu" &&
+                TryPrintedRange(Ranges.Match(proof), out var first, out var last))
+            {
+                if (first != a || last != b) { rejected++; continue; }
+                var exclusive = Regex.IsMatch(proof, @"\b(?:çıkış|cikis|hariç|haric|checkout|exclusive)\b",
+                    RegexOptions.IgnoreCase);
+                if (!exclusive && row.BitisTuru != "son_gece")
+                {
+                    endKind = "son_gece";
+                    corrected++;
+                }
+            }
+            else
+            {
+                // ISO/API, sayısal veya İngilizce tarihleri doğrudan aynı
+                // kayıt içinde doğrula; sadece ay başlığı yeterli değildir.
+                bool ContainsDate(DateOnly day) => new[] {
+                    day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    day.ToString("d.M.yyyy", CultureInfo.InvariantCulture),
+                    day.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture),
+                    day.ToString("d/M/yyyy", CultureInfo.InvariantCulture),
+                    day.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture),
+                    day.ToString("d MMMM yyyy", Tr), day.ToString("d MMMM yyyy", CultureInfo.InvariantCulture),
+                    day.ToString("MMMM d, yyyy", CultureInfo.InvariantCulture)
+                }.Any(x => proof.Contains(x, StringComparison.OrdinalIgnoreCase));
+                if (!ContainsDate(a) || !ContainsDate(b)) { rejected++; continue; }
+            }
+            accepted.Add(new VillaHamFiyat
+            {
+                BaslangicTarihi = row.BaslangicTarihi, BitisTarihi = row.BitisTarihi,
+                BitisTuru = endKind, Tutar = row.Tutar, TutarBirim = row.TutarBirim,
+                KaynakTuru = row.KaynakTuru, ParaBirimi = row.ParaBirimi, Kanit = row.Kanit
+            });
+        }
+        if (rejected > 0) warnings.Add($"V8: {rejected} AI fiyat önerisi aynı kaynak kaydında tarih/tutar/para birimi kanıtı olmadığı için atlandı.");
+        if (corrected > 0) warnings.Add($"V8: {corrected} açık fiyat tablosu bitişi son gece olarak düzeltildi.");
+        return accepted;
+    }
+
+    // Günlük fiyat fallback yalnız dönem tablosu/API sonucu bulunmadığında.
+    // V7'nin gerçek ISO tarihli hücre metninden yalnız o güne ait TL tutarı.
+    // Ay başlığı veya komşu hücreden fiyat çıkarma.
+    internal static List<VillaFiyatDonemi> ReadDatedDailyPrices(string calendar, DateOnly today,
+        List<string> warnings)
+    {
+        var days = new List<(DateOnly Date, decimal Price)>();
+        foreach (var line in calendar.Split('\n'))
+        {
+            var parts = line.Split(" | ", StringSplitOptions.None);
+            if (parts.Length != 7 || !TryDate(parts[0], out var day) ||
+                day < today || day == DateOnly.MaxValue) continue;
+            var cell = parts[5];
+            var matches = Night.Matches(cell).Cast<Match>()
+                .Where(m => Regex.IsMatch(m.Groups["n"].Value, @"^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$"))
+                .Select(m => Amount(m.Groups["n"].Value, out var value) ? value : 0)
+                .Where(x => x > 0 && x <= 999999999m).Distinct().ToList();
+            if (matches.Count == 1) days.Add((day, matches[0]));
+        }
+        var result = new List<VillaFiyatDonemi>();
+        foreach (var group in days.GroupBy(x => x.Date).OrderBy(x => x.Key))
+        {
+            var values = group.Select(x => x.Price).Distinct().ToList();
+            if (values.Count != 1) continue;
+            var date = group.Key;
+            var price = values[0];
+            if (result.Count > 0 && result[^1].BitisTarihi == date && result[^1].GecelikFiyat == price)
+                result[^1].BitisTarihi = date.AddDays(1);
+            else
+                result.Add(new VillaFiyatDonemi
+                {
+                    BaslangicTarihi = date, BitisTarihi = date.AddDays(1), GecelikFiyat = price,
+                    ParaBirimi = "TRY", Kanit = "ISO tarihli takvim hücresi: " + date.ToString("yyyy-MM-dd")
+                });
+        }
+        if (result.Count > 0)
+            warnings.Add("V8: Açık fiyat dönemi bulunamadı; yalnız gerçek tarihli tekil günlük TL fiyatları önizlendi. Eksik günler doldurulmadı.");
+        return result.Take(200).ToList();
     }
 
     // AI tarih/tutarı değiştirmeden döndürür; tüm aritmetik burada.
@@ -149,7 +264,7 @@ internal static class VillaDonemVeri
             });
         }
         if (rejected > 0)
-            warnings.Add($"V7: {rejected} fiyat satırı tarih türü/para birimi/tutar veya tarih sınırı belirsiz/geçersiz olduğu için atlandı.");
+            warnings.Add($"V8: {rejected} fiyat satırı tarih türü/para birimi/tutar veya tarih sınırı belirsiz/geçersiz olduğu için atlandı.");
         return rows;
     }
 
@@ -194,8 +309,8 @@ internal static class VillaDonemVeri
             output.Add(row);
         }
         if (conflicts > 0)
-            warnings.Add($"V7: {conflicts} örtüşen/çelişkili fiyat önerisi atlandı; fiyat tablosunu panelde kontrol edin.");
-        if (output.Count > 200) warnings.Add("V7: Fiyat önizlemesi 200 dönem ile sınırlı.");
+            warnings.Add($"V8: {conflicts} örtüşen/çelişkili fiyat önerisi atlandı; fiyat tablosunu panelde kontrol edin.");
+        if (output.Count > 200) warnings.Add("V8: Fiyat önizlemesi 200 dönem ile sınırlı.");
         return output.OrderBy(x => x.BaslangicTarihi).Take(200).ToList();
     }
 
@@ -282,14 +397,14 @@ internal static class VillaDonemVeri
             });
         }
         if (rejected > 0)
-            warnings.Add($"V7: {rejected} belirsiz/çelişkili veya eşleşmeyen takvim işareti/aralığı atlandı.");
+            warnings.Add($"V8: {rejected} belirsiz/çelişkili veya eşleşmeyen takvim işareti/aralığı atlandı.");
         var result = MergeBlocks(rows.Where(x => x.BitisTarihi > today)
             .Select(x => new VillaBlokeDonemi
             {
                 BaslangicTarihi = x.BaslangicTarihi < today ? today : x.BaslangicTarihi,
                 BitisTarihi = x.BitisTarihi, Kanit = x.Kanit
             }));
-        if (result.Count > 200) warnings.Add("V7: Bloke önizlemesi 200 dönem ile sınırlı.");
+        if (result.Count > 200) warnings.Add("V8: Bloke önizlemesi 200 dönem ile sınırlı.");
         return result.Take(200).ToList();
     }
 
@@ -331,6 +446,7 @@ internal sealed class VillaHamFiyat
     public string? BitisTuru { get; set; }
     public decimal Tutar { get; set; }
     public string? TutarBirim { get; set; }
+    public string? KaynakTuru { get; set; }
     public string? ParaBirimi { get; set; }
     public string? Kanit { get; set; }
 }

@@ -29,7 +29,7 @@ public class VillaBrowserService
         _configuration.GetValue<bool>("VillaOtomasyon:Browser:Enabled");
 
     public async Task<(string Text, string PriceText, string CalendarText, string NetworkText, List<string> Warnings)> ReadAsync(
-        string url, bool info, bool calendar, CancellationToken ct)
+        string url, bool info, bool calendar, CancellationToken ct, bool prices = true)
     {
         var warnings = new List<string>();
 
@@ -41,7 +41,7 @@ public class VillaBrowserService
 
         try
         {
-            return await ReadCoreAsync(url, info, calendar, ct);
+            return await ReadCoreAsync(url, info, calendar, ct, prices);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested &&
                (ex is PlaywrightException or OperationCanceledException or
@@ -57,7 +57,7 @@ public class VillaBrowserService
     }
 
     private async Task<(string Text, string PriceText, string CalendarText, string NetworkText, List<string> Warnings)> ReadCoreAsync(
-        string url, bool info, bool calendar, CancellationToken ct)
+        string url, bool info, bool calendar, CancellationToken ct, bool prices)
     {
         var origin = _web.ValidateUrl(url);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -255,14 +255,23 @@ public class VillaBrowserService
         page.SetDefaultTimeout(4500);
         var warnings = new List<string>();
 
+        async Task CapturePriceRows()
+        {
+            if (!prices) return;
+            var rows = await page.EvaluateAsync<string>(PriceRowsSnapshot).WaitAsync(token);
+            if (!string.IsNullOrWhiteSpace(rows))
+                priceSnapshots.Add("PRICE ROWS\n" + VillaGuvenliWebService.Redact(rows));
+        }
+
         async Task Snapshot(string label)
         {
             try
             {
                 // Fiyat dönemi metnini DOM'un görünür satır sonlarıyla ayrı tut.
                 // Takvimi ilerletirken metin tablosu yeniden AI'a karışmasın.
-                if (label is "initial" or "price expanded" or "final")
+                if (prices && (label is "initial" or "price expanded" or "final"))
                 {
+                    await CapturePriceRows();
                     var priceVisible = await page.EvaluateAsync<string>(
                         "() => (document.body?.innerText || '').slice(0, 1500000)").WaitAsync(token);
                     priceSnapshots.Add("VISIBLE PRICE\n" + VillaGuvenliWebService.Redact(priceVisible));
@@ -334,12 +343,36 @@ public class VillaBrowserService
 
             // Sadece fiyat bölümüne ait, etiketinden anlaşılan genişletme
             // düğmesi. Rezervasyon formu, bağlantı veya genel submit tıklanmaz.
-            for (var i = 0; i < 3 && watch.Elapsed.TotalSeconds < seconds - 12; i++)
+            for (var i = 0; prices && i < 3 && watch.Elapsed.TotalSeconds < seconds - 20; i++)
             {
                 var expanded = await page.EvaluateAsync<bool>(ExpandPriceSection).WaitAsync(token);
                 if (!expanded) break;
                 await Task.Delay(650, token);
                 await Snapshot("price expanded");
+            }
+
+            // Fiyat slider/paginasyonu: sadece açık dönem kartlarının bulunduğu
+            // kapsayıcıda ileri düğmesi veya yatay kaydırma. Her adımdan sonra
+            // kart metinleri ayrı toplanır; eski ve yeni aylar karışmaz.
+            if (prices)
+            {
+                var moves = Math.Clamp(_configuration.GetValue("VillaOtomasyon:Browser:PriceMoves", 12), 0, 24);
+                var visited = new HashSet<string>();
+                for (var i = 0; i < moves && watch.Elapsed.TotalSeconds < seconds - 20; i++)
+                {
+                    var before = await page.EvaluateAsync<string>(PriceRowsSnapshot).WaitAsync(token);
+                    var moved = await page.EvaluateAsync<bool>(AdvancePriceSection).WaitAsync(token);
+                    if (!moved) break;
+                    await Task.Delay(450, token);
+                    var after = await page.EvaluateAsync<string>(PriceRowsSnapshot).WaitAsync(token);
+                    if (!string.IsNullOrWhiteSpace(after))
+                        priceSnapshots.Add("PRICE ROWS\n" + VillaGuvenliWebService.Redact(after));
+                    // Gizli slaytlar DOM'da zaten varsa metin değişmeyebilir.
+                    // Aynı durum tekrar tekrar görülürse sonsuz carousel dolaşma.
+                    if (before == after && !visited.Add(after)) break;
+                    if (visited.Contains(after) && before != after) break;
+                    visited.Add(after);
+                }
             }
 
             if (calendar)
@@ -422,7 +455,7 @@ public class VillaBrowserService
             warnings.Add("Bazı büyük ağ kaynakları model bağlam bütçesine göre kısaltıldı.");
         if (Interlocked.Read(ref totalBytes) >= maxBytes)
             warnings.Add("Tarayıcı toplam byte bütçesi doldu; kısmi kaynaklar kullanıldı.");
-        warnings.Add($"V7: {allowed} HTTP GET denemesi, {records.Length} benzersiz metin kaynağı toplandı. Veri çıkarımı önizlemedir.");
+        warnings.Add($"V8: {allowed} HTTP GET denemesi, {records.Length} benzersiz metin kaynağı toplandı. Veri çıkarımı önizlemedir.");
         if (debug)
         {
             warnings.Add($"DEBUG: ağ={records.Count(x => x.Kind == "NETWORK")}, script={records.Count(x => x.Kind == "SCRIPT")}, DOM={records.Count(x => x.Kind == "DOM")}, takvim={records.Count(x => x.Kind == "CALENDAR")}, atlanan={skipped}, byte={totalBytes}.");
@@ -432,7 +465,15 @@ public class VillaBrowserService
 
         // Aynı DOM'a ait initial/final ayrı tutulur, fiyat satırları ortadan
         // kırpılmasın. Dated calendar ayrı bütçesi nedeniyle genel JS ile yarışmaz.
-        var priceText = string.Join("\n\n--- PRICE SNAPSHOT ---\n", priceSnapshots.Distinct());
+        var focused = priceSnapshots.Where(x => x.StartsWith("PRICE ROWS\n", StringComparison.Ordinal))
+            .SelectMany(x => x["PRICE ROWS\n".Length..].Split("\n--- PRICE ROW ---\n", StringSplitOptions.RemoveEmptyEntries))
+            .Select(x => x.Trim()).Where(x => x.Length > 0).Distinct().ToList();
+        var priceParts = new List<string>();
+        if (focused.Count > 0)
+            priceParts.Add("PRICE ROWS\n" + string.Join("\n--- PRICE ROW ---\n", focused));
+        priceParts.AddRange(priceSnapshots.Where(x => !x.StartsWith("PRICE ROWS\n", StringComparison.Ordinal)).Distinct());
+        var priceText = string.Join("\n\n--- PRICE SNAPSHOT ---\n", priceParts);
+        warnings.Add($"V8: {focused.Count} benzersiz dönem kartı metni ayrıldı.");
         var calendarBudget = Math.Clamp(_configuration.GetValue("VillaOtomasyon:Source:CalendarChars", 220_000), 60_000, 600_000);
         var calendarText = new StringBuilder();
         // Aynı gün ve aynı kanıt ay geçişlerinde tekrarlanır. Ay görüntüsünü
@@ -454,8 +495,12 @@ public class VillaBrowserService
             included++;
         }
         if (included < dateLines.Count)
-            warnings.Add($"V7: tarihli takvim bağlamı doldu; {dateLines.Count - included} hücre kanıtı atlandı.");
-        warnings.Add($"V7: {included}/{dateLines.Count} benzersiz tarihli takvim satırı modele hazırlanmış durumda.");
+            warnings.Add($"V8: tarihli takvim bağlamı doldu; {dateLines.Count - included} hücre kanıtı atlandı.");
+        warnings.Add($"V8: {included}/{dateLines.Count} benzersiz tarihli takvim satırı modele hazırlanmış durumda.");
+
+        if (debug)
+            foreach (var record in records.Where(x => x.Kind == "NETWORK").Take(25))
+                warnings.Add($"DEBUG AĞ KAYNAĞI: {VillaGuvenliWebService.Clip(VillaGuvenliWebService.Redact(record.Label), 220)}; {record.Text.Length} karakter (yakalanan metin).");
 
         var network = new StringBuilder();
         var networkUsed = new Dictionary<int, int>();
@@ -463,7 +508,7 @@ public class VillaBrowserService
             Math.Clamp(_configuration.GetValue("VillaOtomasyon:Source:NetworkChars", 180_000), 30_000, 600_000),
             networkUsed);
 
-        warnings.Add($"V7: {datedCalendar.Count} ayrı tarihli takvim görüntüsü, {priceSnapshots.Count} fiyat metni görüntüsü.");
+        warnings.Add($"V8: {datedCalendar.Count} ayrı tarihli takvim görüntüsü, {priceSnapshots.Count} fiyat metni görüntüsü.");
         return (result.ToString(), priceText, calendarText.ToString(), network.ToString(), warnings);
     }
 
@@ -515,10 +560,102 @@ public class VillaBrowserService
         }
         """;
 
+    // Genel HTML fiyat kartı keşfi: tarih aralığı + para birimi/tutar.
+    // textContent içerir: CSS gizli slaytlar da okunabilir.
+    private const string PriceRowsSnapshot = """
+        () => {
+          const month = '(?:Ocak|Şubat|Mart|Nisan|Mayıs|Haziran|Temmuz|Ağustos|Eylül|Ekim|Kasım|Aralık|January|February|March|April|May|June|July|August|September|October|November|December)';
+          const d = '(?:[0-9]{1,2}\\s+' + month + '(?:\\s+20[0-9]{2})?|20[0-9]{2}-[0-9]{1,2}-[0-9]{1,2}|[0-9]{1,2}[./][0-9]{1,2}[./]20[0-9]{2})';
+          const rx = new RegExp(d + '\\s*(?:[-–—~]|to|ile)\\s*' + d, 'giu');
+          const money = /₺\s*[0-9]|[0-9][0-9.,]*\s*(?:TRY|TL|EUR|USD|GBP)\b|[€$£]\s*[0-9]/i;
+          const cache = new WeakMap();
+          const read = el => {
+            if(cache.has(el)) return cache.get(el);
+            const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            const parts = [];
+            while (w.nextNode()) {
+              const n = w.currentNode;
+              if (n.parentElement?.closest('script,style,noscript,template,svg')) continue;
+              const t=(n.nodeValue||'').trim();
+              if(t) parts.push(t);
+            }
+            const value=parts.join(' ').replace(/\s+/g,' ').trim();
+            cache.set(el,value);
+            return value;
+          };
+          const candidates = new Set();
+          const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          let inspected=0;
+          while(w.nextNode() && inspected++<25000) {
+            const n=w.currentNode, t=n.nodeValue||'';
+            if(!/[0-9]|₺|TRY|TL|gecelik|haftalık|nightly|weekly/i.test(t)) continue;
+            let el=n.parentElement;
+            if(!el || el.closest('script,style,noscript,template,svg,form')) continue;
+            for(let i=0;el && i<7;i++,el=el.parentElement) {
+              if(el===document.body || el===document.documentElement) break;
+              if((el.textContent||'').length>5000) break;
+              const text=read(el);
+              const ranges=[...text.matchAll(rx)];
+              if(ranges.length===1 && money.test(text) &&
+                 /20[0-9]{2}/.test(ranges[0][0])) {
+                candidates.add(el);
+                if (/haftalık|weekly/i.test(text) && /gecelik|nightly/i.test(text)) break;
+              }
+              if(ranges.length>1) break;
+            }
+          }
+          // Aynı kart farklı text node'larından keşfedilmişse en küçük
+          // kapsayıcıyı seç; haftalık/gecelik ikisini taşıyan üst kartı tercih et.
+          const selected=[...candidates].filter(el=>![...candidates].some(other=>
+            other!==el && other.contains(el) &&
+            /haftalık|weekly/i.test(read(other)) && /gecelik|nightly/i.test(read(other)) &&
+            !(/haftalık|weekly/i.test(read(el)) && /gecelik|nightly/i.test(read(el)))));
+          const rows=[...new Set(selected.map(read))].filter(x=>x.length<3500);
+          return rows.slice(0,300).join('\n--- PRICE ROW ---\n');
+        }
+        """;
+
+    private const string AdvancePriceSection = """
+        () => {
+          const norm=s=>String(s||'').toLocaleLowerCase('tr-TR').replace(/\s+/g,' ').trim();
+          const dateRange=/(?:[0-9]{1,2}\s+(?:ocak|şubat|mart|nisan|mayıs|haziran|temmuz|ağustos|eylül|ekim|kasım|aralık|january|february|march|april|may|june|july|august|september|october|november|december)(?:\s+20[0-9]{2})?|20[0-9]{2}-[0-9]{1,2}-[0-9]{1,2})\s*[-–—~]/i;
+          const priceScope=el=>{
+            if(!el || el===document.body || el===document.documentElement) return false;
+            const t=norm(el.innerText || el.textContent || '');
+            return t.length<30000 && dateRange.test(t) &&
+              /haftalık|gecelik|weekly|nightly/.test(t) && /₺|\btry\b|\btl\b/.test(t);
+          };
+          const selector='button,[role="button"],.swiper-button-next,.slick-next,[data-slide="next"],[data-bs-slide="next"],[aria-label*="next" i],[aria-label*="sonraki" i]';
+          for(const b of document.querySelectorAll(selector)){
+            if(b.closest('form,a,.rdrCalendarWrapper,.ui-datepicker,.flatpickr-calendar,[data-calendar]') ||
+                !b.getClientRects().length || b.disabled || b.getAttribute('type')==='submit' ||
+                b.getAttribute('aria-disabled')==='true' || /disabled/.test(String(b.className))) continue;
+            const tag=norm([b.innerText,b.getAttribute('aria-label'),b.getAttribute('title'),b.className,b.getAttribute('data-slide'),b.getAttribute('data-bs-slide')].join(' '));
+            if(!/\b(next|sonraki|ileri)\b|swiper-button-next|slick-next|carousel-next|[›»→]/.test(tag)) continue;
+            if(/calendar|takvim|rdrnext|month|\bay\b/.test(tag)) continue;
+            let p=b.parentElement;
+            for(let i=0;p && i<5;i++,p=p.parentElement){
+              if(priceScope(p)){ b.click(); return true; }
+            }
+          }
+          // Düğmesiz, yatay taşan fiyat listesi.
+          for(const el of document.querySelectorAll('div,section,ul')){
+            if(!el.getClientRects().length || el.closest('form') || el.clientWidth<100 ||
+               el.scrollWidth-el.clientWidth<40 || !priceScope(el)) continue;
+            const css=getComputedStyle(el);
+            if(!/auto|scroll/.test(css.overflowX)) continue;
+            if(el.scrollLeft+el.clientWidth>=el.scrollWidth-5) continue;
+            el.scrollLeft=Math.min(el.scrollWidth-el.clientWidth,el.scrollLeft+Math.max(100,el.clientWidth-30));
+            return true;
+          }
+          return false;
+        }
+        """;
+
     private const string ExpandPriceSection = """
         () => {
           const norm = s => String(s || '').toLocaleLowerCase('tr-TR').trim().replace(/\s+/g,' ');
-          const exact = /^(tüm fiyatları (gör|göster)|bütün fiyatları (gör|göster)|daha fazla fiyat (gör|göster)|fiyatları (gör|göster)|show all prices|view all prices|show more prices|all prices|daha fazla göster|tümünü göster|show more|show all)$/;
+          const exact = /^(tüm fiyatlar|bütün fiyatlar|diğer fiyatlar|fiyat listesini göster|tüm fiyatları (gör|göster)|bütün fiyatları (gör|göster)|daha fazla fiyat (gör|göster)|fiyatları (gör|göster)|show all prices|view all prices|show more prices|all prices|daha fazla göster|tümünü göster|show more|show all)$/;
           for (const b of document.querySelectorAll('button,[role="button"]')) {
             if (b.tagName === 'A' || b.closest('form,a') || b.disabled ||
                 b.getAttribute('type') === 'submit' || b.getAttribute('aria-expanded') === 'true' ||
