@@ -655,7 +655,7 @@ public class VillaBrowserService
     private const string ExpandPriceSection = """
         () => {
           const norm = s => String(s || '').toLocaleLowerCase('tr-TR').trim().replace(/\s+/g,' ');
-          const exact = /^(tüm fiyatlar|bütün fiyatlar|diğer fiyatlar|fiyat listesini göster|tüm fiyatları (gör|göster)|bütün fiyatları (gör|göster)|daha fazla fiyat (gör|göster)|fiyatları (gör|göster)|show all prices|view all prices|show more prices|all prices|daha fazla göster|tümünü göster|show more|show all)$/;
+          const exact = /^(diğer dönemleri gör|diğer dönemleri göster|tüm dönemleri gör|tüm dönemleri göster|diğer fiyatlar|tüm fiyatlar|bütün fiyatlar|fiyat listesini göster|tüm fiyatları (gör|göster)|bütün fiyatları (gör|göster)|daha fazla fiyat (gör|göster)|fiyatları (gör|göster)|show all prices|view all prices|show more prices|all prices|daha fazla göster|tümünü göster|show more|show all)$/;
           for (const b of document.querySelectorAll('button,[role="button"]')) {
             if (b.tagName === 'A' || b.closest('form,a') || b.disabled ||
                 b.getAttribute('type') === 'submit' || b.getAttribute('aria-expanded') === 'true' ||
