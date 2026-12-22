@@ -283,6 +283,18 @@ namespace api_kiralama.Migrations
                         .HasColumnType("int")
                         .HasDefaultValue(0);
 
+                    b.Property<string>("OtomasyonDriveKlasorId")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)");
+
+                    b.Property<string>("OtomasyonFiyatKaynakUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("varchar(2048)");
+
+                    b.Property<string>("OtomasyonKaynakUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("varchar(2048)");
+
                     b.Property<int>("OtoparkSayisi")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("int")
