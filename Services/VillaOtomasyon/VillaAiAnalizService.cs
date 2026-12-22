@@ -83,9 +83,12 @@ public class VillaAiAnalizService
         son_gece, anlam bilinmiyorsa bilinmiyor. Tarih biçimi YYYY-MM-DD.
         Örneğin 1 Temmuz - 31 Ağustos 2027: iki tarih aynen 2027-07-01 ve
         2027-08-31, bitisTuru=son_gece; günleri değiştirme.
-        Kanit: tek fiyat kartının veya tek API kaydının kaynakta aynen bulunan,
-        iki tarihi ve seçilen tutarı içeren kısa metni. Özet, ... veya komşu
-        satırlardan parçalar birleştirme. Kaynak eksikse uyar ve boş bırak.
+        Kanit: mümkünse tek fiyat kartı veya API kaydındaki iki tarihi ve tutarı
+        aynen kopyala. Kısaltılmış ay adları (Oca, Şub, Mar, Nis, May, Haz, Tem,
+        Ağu, Eyl, Eki, Kas, Ara) geçerli tarih metnidir.
+        Birebir kopya mümkün değilse kaynakta gerçekten gördüğün dönem ve tutarı
+        kısa bir özetle belirt. Backend bunu kontrol gerektiren öneri olarak tutar.
+        Kaynakta olmayan dönemi üretme. Tarih ve tutar aynı döneme ait olmalı.
         Bilgiler/blokeler/takvimIsaretleri boş/default olsun. Yalnız şema JSON.
         """;
 
@@ -105,6 +108,12 @@ public class VillaAiAnalizService
         bitisTuru: cikis (açık çıkış/bitiş sınırı), son_gece (açık son dolu gece)
         veya bilinmiyor. Tarih noktaları eksikse uyar, hayali tarihler üretme.
         Tek dolu gece için takvimIsaretleri kullan. Ay geçişinde tüm işaretleri koru.
+        Fiyat döneminin başlangıç ve bitiş tarihleri rezervasyon girişi/çıkışı DEĞİLDİR.
+        ISO DATE satırının class/attribute/child-class alanında doluluk kanıtı yoksa
+        (yalnız fiyat, disabled, ay adı, tarih varsa) hiçbir işaret üretme.
+        API kaydı için iki tarih ve pozitif doluluk durumu/rezervasyon anlamı
+        aynı JSON kaydında olmalı; kanit alanına o kaydı birebir kopyala.
+        Elde yalnız fiyat dönemleri varsa iki takvim listesini de boş döndür.
         Boş takvim müsaitlik garantisi değildir. Fiyatlar/bilgiler boş/default olsun.
         Kişisel veri çıkarma. Yalnız şema JSON.
         """;
@@ -355,20 +364,20 @@ public class VillaAiAnalizService
         var tasks = new List<(string Kind, Task<VillaWebAnalizResponse?> Task)>();
 
         async Task<VillaWebAnalizResponse?> Run(string kind, VillaWebAnalizRequest part,
-            string input, string prompt)
+            string input, string prompt, string calendarEvidence = "", string calendarNetwork = "")
         {
             try
             {
                 return await AnalyzePassAsync(part, (page.Url, input, false, new List<string>()),
                     kind == "bilgiler" ? catalog : (new List<BolgeKatalog>(), new List<OzellikKatalog>()),
-                    ct, prompt);
+                    ct, prompt, calendarEvidence, calendarNetwork);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested &&
                 ex is HttpRequestException or InvalidOperationException or JsonException or ArgumentException or OperationCanceledException)
             {
                 return new VillaWebAnalizResponse
                 {
-                    Uyarilar = new() { $"V8: {kind} alt analizi tamamlanamadı: {ex.Message}" }
+                    Uyarilar = new() { $"V9: {kind} alt analizi tamamlanamadı: {ex.Message}" }
                 };
             }
         }
@@ -389,10 +398,10 @@ public class VillaAiAnalizService
             var focused = string.Join("\n--- PRICE ROW ---\n", focusedCards);
             var priceSource = "--- PRICE ROWS ---\n" +
                 VillaGuvenliWebService.Clip(focused, 100_000) +
-                "\n--- AĞ/API ---\n" + browser.NetworkText +
                 "\n--- FİYAT METNİ ---\n" +
                 VillaGuvenliWebService.Clip(string.Join("\n", priceSnapshots.Where(x =>
                     !x.StartsWith("PRICE ROWS\n", StringComparison.Ordinal))), 100_000) +
+                "\n--- AĞ/API ---\n" + browser.NetworkText +
                 "\n--- GENEL KAYNAK ---\n" + source;
 
             tasks.Add(("fiyat", Run("fiyat",
@@ -402,15 +411,13 @@ public class VillaAiAnalizService
 
         if (request.TakvimiCek)
         {
-            // Takvime yalnızca ayrılmış ISO tarihli hücreler ve ayrı API verisi
-            // öncelikli verilir. Genel kaynak fallback olarak sonuna eklenir.
+            // Fiyat tablosunu ve genel sayfa metnini bu modele vermiyoruz.
             var calendarSource = "--- TARİHLİ TAKVİM HÜCRELERİ ---\n" + browser.CalendarText +
-                "\n--- AĞ/API ---\n" + browser.NetworkText +
-                "\n--- HAM KAYNAK (FALLBACK) ---\n" + source;
+                "\n--- JSON AĞ/API ---\n" + browser.CalendarNetworkText;
 
             tasks.Add(("takvim", Run("takvim",
                 new VillaWebAnalizRequest { Url = page.Url, BilgileriCek = false, FiyatlariCek = false, TakvimiCek = true },
-                calendarSource, CalendarPrompt)));
+                calendarSource, CalendarPrompt, browser.CalendarText, browser.CalendarNetworkText)));
         }
 
         await Task.WhenAll(tasks.Select(x => x.Task));
@@ -432,17 +439,27 @@ public class VillaAiAnalizService
             else if (task.Kind == "takvim")
                 result.Blokeler = part.Blokeler;
 
-            warnings.AddRange(part.Uyarilar);
+            warnings.AddRange(part.Uyarilar.Where(x =>
+                !x.Contains("kullanıcı talimatı gereği boş", StringComparison.OrdinalIgnoreCase) &&
+                !x.Contains("istenmediği için boş", StringComparison.OrdinalIgnoreCase)));
         }
 
         if (request.FiyatlariCek)
         {
             result.Fiyatlar = VillaDonemVeri.CombinePrices(explicitRows, result.Fiyatlar, Today(), warnings);
-            warnings.Add($"V8: {explicitRows.Count} benzersiz doğrudan tablo dönemi bulundu; AI ile diğer dönemler ayrıca incelendi.");
+            warnings.Add($"V9: {explicitRows.Count} benzersiz doğrudan tablo dönemi bulundu; AI ile diğer dönemler ayrıca incelendi.");
             if (result.Fiyatlar.Count == 0)
                 result.Fiyatlar = VillaDonemVeri.ReadDatedDailyPrices(browser.CalendarText, Today(), warnings);
             else if (result.Fiyatlar.Zip(result.Fiyatlar.Skip(1), (a, b) => a.BitisTarihi < b.BaslangicTarihi).Any(x => x))
-                warnings.Add("V8: Bazı fiyat dönemleri arasında boşluk var; takvim fiyatlarından aylık dönem tahmin edilmedi.");
+                warnings.Add("V9: Bazı fiyat dönemleri arasında boşluk var; takvim fiyatlarından aylık dönem tahmin edilmedi.");
+        }
+
+        if (request.TakvimiCek && result.Blokeler.Count == 0)
+        {
+            var verified = VillaDonemVeri.ValidateCalendar(Array.Empty<VillaHamBloke>(),
+                Array.Empty<VillaHamTakvimIsareti>(), browser.CalendarText, "", warnings);
+            result.Blokeler = VillaDonemVeri.NormalizeBlocks(
+                verified.Blocks, verified.Markers, Today(), warnings);
         }
 
         if (page.Truncated)
@@ -452,7 +469,12 @@ public class VillaAiAnalizService
         if (request.TakvimiCek && result.Blokeler.Count == 0)
             warnings.Add("Kapalı tarih çıkarılamadı; bu müsaitlik garantisi değildir.");
 
-        result.Uyarilar = warnings.Append("V8: sonuçlar düzenlenebilir önizlemedir; kaydetmeden önce doğrulayın.")
+        var reviewCount = result.Fiyatlar.Count(x =>
+            x.Kanit?.StartsWith(VillaDonemVeri.ReviewPrefix, StringComparison.Ordinal) == true);
+        if (reviewCount > 0)
+            warnings.Add($"V9: Son listede {reviewCount} fiyat dönemi manuel kontrol gerektiriyor.");
+        warnings.Add($"V9: Sonuç {result.Fiyatlar.Count} fiyat dönemi, {result.Blokeler.Count} bloke aralığı.");
+        result.Uyarilar = warnings.Append("V9: sonuçlar düzenlenebilir önizlemedir; kaydetmeden önce doğrulayın.")
             .Distinct().ToList();
         result.AnalizUtc = DateTime.UtcNow;
         return result;
@@ -492,7 +514,7 @@ public class VillaAiAnalizService
         VillaWebAnalizRequest request,
         (string Url, string Text, bool Truncated, List<string> Warnings) page,
         (List<BolgeKatalog> Bolgeler, List<OzellikKatalog> Ozellikler) catalog,
-        CancellationToken ct, string prompt)
+        CancellationToken ct, string prompt, string calendarEvidence, string calendarNetwork)
     {
         var key = _configuration["VillaOtomasyon:OpenAI:ApiKey"];
         var model = _configuration["VillaOtomasyon:OpenAI:Model"];
@@ -558,7 +580,7 @@ public class VillaAiAnalizService
         result.Bilgiler ??= new();
         result.Uyarilar ??= new();
         result.Uyarilar = result.Uyarilar.Where(x => !string.IsNullOrWhiteSpace(x)).Take(30).ToList();
-        if (retryCount > 0) result.Uyarilar.Add($"V8: OpenAI geçici hata sonrası {retryCount} tekrar denemeyle yanıt verdi.");
+        if (retryCount > 0) result.Uyarilar.Add($"V9: OpenAI geçici hata sonrası {retryCount} tekrar denemeyle yanıt verdi.");
         result.BolgeId = null;
         result.OzellikIds = new();
         result.EslesmeyenOzellikler = new();
@@ -568,8 +590,12 @@ public class VillaAiAnalizService
             result.Fiyatlar = VillaDonemVeri.NormalizePrices(
                 VillaDonemVeri.ValidateAiPrices(ai.Fiyatlar ?? new(), inputText, result.Uyarilar), today, result.Uyarilar);
         if (request.TakvimiCek)
-            result.Blokeler = VillaDonemVeri.NormalizeBlocks(ai.Blokeler ?? new(),
-                ai.TakvimIsaretleri ?? new(), today, result.Uyarilar);
+        {
+            var verified = VillaDonemVeri.ValidateCalendar(ai.Blokeler ?? new(),
+                ai.TakvimIsaretleri ?? new(), calendarEvidence, calendarNetwork, result.Uyarilar);
+            result.Blokeler = VillaDonemVeri.NormalizeBlocks(
+                verified.Blocks, verified.Markers, today, result.Uyarilar);
+        }
 
         // Yalnız debug açıkken: dönüşüm öncesi ham tarihleri göster.
         // Kanıt metni veya müşteri bilgisi loglanmaz.
@@ -584,7 +610,7 @@ public class VillaAiAnalizService
                     result.Uyarilar.Add($"DEBUG HAM BLOKE: {raw.BaslangicTarihi} / {raw.BitisTarihi} ({raw.BitisTuru})");
                 foreach (var mark in (ai.TakvimIsaretleri ?? new()).Where(x => x != null && x.Durum != "dolu_gece").Take(120))
                     result.Uyarilar.Add($"DEBUG HAM TAKVİM: {mark.Tarih} {mark.Durum}");
-                result.Uyarilar.Add($"V8: {ai.TakvimIsaretleri?.Count ?? 0} ham takvim işareti çıkarıldı.");
+                result.Uyarilar.Add($"V9: {ai.TakvimIsaretleri?.Count ?? 0} ham takvim işareti çıkarıldı.");
             }
         }
 
@@ -613,14 +639,7 @@ public class VillaAiAnalizService
         }
 
         result.Uyarilar.AddRange(page.Warnings);
-        if (page.Truncated)
-            result.Uyarilar.Add("İlk HTML model bağlam bütçesine göre kısaltıldı.");
-        if (request.FiyatlariCek && result.Fiyatlar.Count == 0)
-            result.Uyarilar.Add("İleri tarihli TL fiyatı çıkarılamadı.");
-        if (request.TakvimiCek && result.Blokeler.Count == 0)
-            result.Uyarilar.Add("Kapalı tarih çıkarılamadı; bu müsaitlik garantisi değildir.");
-
-        result.Uyarilar.Add("V8: AI sonuçları tahmin/öneri içerebilir; kontrol edilmeden kaydedilmemelidir.");
+        result.Uyarilar.Add("V9: AI sonuçları tahmin/öneri içerebilir; kontrol edilmeden kaydedilmemelidir.");
         result.Uyarilar = result.Uyarilar.Distinct().ToList();
         return result;
     }
