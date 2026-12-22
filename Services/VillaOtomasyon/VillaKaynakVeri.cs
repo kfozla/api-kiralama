@@ -114,6 +114,20 @@ internal static class VillaKaynakVeri
         if (script.Contains("coordorder", StringComparison.OrdinalIgnoreCase))
             yield break;
 
+        // Sitede doğrudan ilan koordinatı olarak tanımlanan window.mapData.
+        foreach (Match map in Regex.Matches(script,
+            @"\b(?:window\s*\.\s*)?mapData\s*=\s*\{(?<body>[^{}]{1,3000})\}",
+            RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(250)))
+        {
+            var body = map.Groups["body"].Value;
+            var lat = Regex.Match(body, """(?:^|,|\s)["']?(?:lat|latitude)["']?\s*:\s*["']?(?<n>[+-]?\d{1,3}\.\d+)""", RegexOptions.IgnoreCase);
+            var lon = Regex.Match(body, """(?:^|,|\s)["']?(?:lon|lng|longitude)["']?\s*:\s*["']?(?<n>[+-]?\d{1,3}\.\d+)""", RegexOptions.IgnoreCase);
+            if (lat.Success && lon.Success &&
+                TryPair(lat.Groups["n"].Value + "," + lon.Groups["n"].Value, false, out var pair))
+                yield return FormattableString.Invariant(
+                    $"NASTARIA_MAP_PIN latitude={pair.Lat:R} longitude={pair.Lon:R}");
+        }
+
         var patterns = new[]
         {
             @"\bymaps\s*\.\s*Placemark\s*\(\s*\[\s*(?<lat>[+-]?\d{1,3}\.\d+)\s*,\s*(?<lon>[+-]?\d{1,3}\.\d+)\s*\]",
