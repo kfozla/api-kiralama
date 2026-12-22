@@ -261,11 +261,16 @@ public class VillaBrowserService
             {
                 // Fiyat dönemi metnini DOM'un görünür satır sonlarıyla ayrı tut.
                 // Takvimi ilerletirken metin tablosu yeniden AI'a karışmasın.
-                if (label is "initial" or "final")
+                if (label is "initial" or "price expanded" or "final")
                 {
                     var priceVisible = await page.EvaluateAsync<string>(
                         "() => (document.body?.innerText || '').slice(0, 1500000)").WaitAsync(token);
-                    priceSnapshots.Add(VillaGuvenliWebService.Redact(priceVisible));
+                    priceSnapshots.Add("VISIBLE PRICE\n" + VillaGuvenliWebService.Redact(priceVisible));
+                    // innerText gizli satırları dışlar; DOM metnini de bağımsız tut.
+                    // Script/stylesheet kodunu fiyat tablosu zannetmemek için bunları ayır.
+                    var priceDom = await page.EvaluateAsync<string>(PriceDomSnapshot).WaitAsync(token);
+                    if (!string.IsNullOrWhiteSpace(priceDom))
+                        priceSnapshots.Add("DOM PRICE\n" + VillaGuvenliWebService.Redact(priceDom));
                 }
 
                 if (calendar)
@@ -326,6 +331,16 @@ public class VillaBrowserService
             await page.EvaluateAsync<int>("() => { window.scrollTo(0, document.body.scrollHeight); return 0; }").WaitAsync(token);
             await Task.Delay(1200, token);
             await Snapshot("initial");
+
+            // Sadece fiyat bölümüne ait, etiketinden anlaşılan genişletme
+            // düğmesi. Rezervasyon formu, bağlantı veya genel submit tıklanmaz.
+            for (var i = 0; i < 3 && watch.Elapsed.TotalSeconds < seconds - 12; i++)
+            {
+                var expanded = await page.EvaluateAsync<bool>(ExpandPriceSection).WaitAsync(token);
+                if (!expanded) break;
+                await Task.Delay(650, token);
+                await Snapshot("price expanded");
+            }
 
             if (calendar)
             {
@@ -407,7 +422,7 @@ public class VillaBrowserService
             warnings.Add("Bazı büyük ağ kaynakları model bağlam bütçesine göre kısaltıldı.");
         if (Interlocked.Read(ref totalBytes) >= maxBytes)
             warnings.Add("Tarayıcı toplam byte bütçesi doldu; kısmi kaynaklar kullanıldı.");
-        warnings.Add($"V6: {allowed} HTTP GET denemesi, {records.Length} benzersiz metin kaynağı toplandı. Veri çıkarımı önizlemedir.");
+        warnings.Add($"V7: {allowed} HTTP GET denemesi, {records.Length} benzersiz metin kaynağı toplandı. Veri çıkarımı önizlemedir.");
         if (debug)
         {
             warnings.Add($"DEBUG: ağ={records.Count(x => x.Kind == "NETWORK")}, script={records.Count(x => x.Kind == "SCRIPT")}, DOM={records.Count(x => x.Kind == "DOM")}, takvim={records.Count(x => x.Kind == "CALENDAR")}, atlanan={skipped}, byte={totalBytes}.");
@@ -420,15 +435,27 @@ public class VillaBrowserService
         var priceText = string.Join("\n\n--- PRICE SNAPSHOT ---\n", priceSnapshots.Distinct());
         var calendarBudget = Math.Clamp(_configuration.GetValue("VillaOtomasyon:Source:CalendarChars", 220_000), 60_000, 600_000);
         var calendarText = new StringBuilder();
-        foreach (var month in datedCalendar)
+        // Aynı gün ve aynı kanıt ay geçişlerinde tekrarlanır. Ay görüntüsünü
+        // blok halinde kesmek yerine tekrarları kaldırıp tarih sırasına koy.
+        var lines = datedCalendar.SelectMany(x => x.Split('\n'))
+            .Select(x => x.Trim()).Where(x => x.Length > 0).Distinct().ToList();
+        var dateLines = lines.Where(x => Regex.IsMatch(x, @"^\d{4}-\d{2}-\d{2}\s*\|"))
+            .OrderBy(x => x, StringComparer.Ordinal).ToList();
+        foreach (var line in lines.Where(x => !Regex.IsMatch(x, @"^\d{4}-\d{2}-\d{2}\s*\|")).Take(100))
         {
-            if (month.Length + calendarText.Length + 1 > calendarBudget)
-            {
-                warnings.Add("V6: tarihli takvim bağlamı doldu; son görüntüler atlandı.");
-                break;
-            }
-            calendarText.AppendLine(month);
+            if (calendarText.Length + line.Length + 1 > calendarBudget / 5) break;
+            calendarText.AppendLine(line);
         }
+        var included = 0;
+        foreach (var line in dateLines)
+        {
+            if (calendarText.Length + line.Length + 1 > calendarBudget) break;
+            calendarText.AppendLine(line);
+            included++;
+        }
+        if (included < dateLines.Count)
+            warnings.Add($"V7: tarihli takvim bağlamı doldu; {dateLines.Count - included} hücre kanıtı atlandı.");
+        warnings.Add($"V7: {included}/{dateLines.Count} benzersiz tarihli takvim satırı modele hazırlanmış durumda.");
 
         var network = new StringBuilder();
         var networkUsed = new Dictionary<int, int>();
@@ -436,7 +463,7 @@ public class VillaBrowserService
             Math.Clamp(_configuration.GetValue("VillaOtomasyon:Source:NetworkChars", 180_000), 30_000, 600_000),
             networkUsed);
 
-        warnings.Add($"V6: {datedCalendar.Count} ayrı tarihli takvim görüntüsü, {priceSnapshots.Count} fiyat metni görüntüsü.");
+        warnings.Add($"V7: {datedCalendar.Count} ayrı tarihli takvim görüntüsü, {priceSnapshots.Count} fiyat metni görüntüsü.");
         return (result.ToString(), priceText, calendarText.ToString(), network.ToString(), warnings);
     }
 
@@ -469,6 +496,52 @@ public class VillaBrowserService
 
     // Sınıflar ve lejant ham kanıttır: bu JS tek başına doluluk kararı vermez.
     // Özellikle React Date Range'de gün sayısı ay/yıl ile eşleştirilir.
+    private const string PriceDomSnapshot = """
+        () => {
+          const body = document.body;
+          if (!body) return '';
+          const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+          const rows = [];
+          let size = 0;
+          while (walk.nextNode()) {
+            const n = walk.currentNode;
+            if (n.parentElement?.closest('script,style,noscript,template,svg,head')) continue;
+            const v = (n.nodeValue || '').trim();
+            if (!v) continue;
+            if (size + v.length + 1 > 1500000) break;
+            rows.push(v); size += v.length + 1;
+          }
+          return rows.join('\n');
+        }
+        """;
+
+    private const string ExpandPriceSection = """
+        () => {
+          const norm = s => String(s || '').toLocaleLowerCase('tr-TR').trim().replace(/\s+/g,' ');
+          const exact = /^(tüm fiyatları (gör|göster)|bütün fiyatları (gör|göster)|daha fazla fiyat (gör|göster)|fiyatları (gör|göster)|show all prices|view all prices|show more prices|all prices|daha fazla göster|tümünü göster|show more|show all)$/;
+          for (const b of document.querySelectorAll('button,[role="button"]')) {
+            if (b.tagName === 'A' || b.closest('form,a') || b.disabled ||
+                b.getAttribute('type') === 'submit' || b.getAttribute('aria-expanded') === 'true' ||
+                b.dataset.nastariaPriceExpanded || !b.getClientRects().length) continue;
+            const label = norm(b.innerText || b.getAttribute('aria-label'));
+            if (!exact.test(label)) continue;
+            // Bir genel "daha fazla" düğmesi yalnız fiyat tablosunun yanında geçerli.
+            let p = b.parentElement, isPrice = false;
+            for (let i = 0; p && i < 4; i++, p = p.parentElement) {
+              if (p === document.body || p === document.documentElement) break;
+              const t = norm(p.innerText || '');
+              if (/(haftalık|gecelik|nightly|weekly)/.test(t) &&
+                  /₺|\btry\b|\btl\b/.test(t)) { isPrice = true; break; }
+            }
+            if (!isPrice) continue;
+            b.dataset.nastariaPriceExpanded = '1';
+            b.click();
+            return true;
+          }
+          return false;
+        }
+        """;
+
     private const string DatedCalendarSnapshot = """
         () => {
           const norm = s => String(s || '').toLocaleLowerCase('tr-TR')
@@ -544,12 +617,12 @@ public class VillaBrowserService
                 .map(a=>a.name+'='+a.value.slice(0,100)).join(';');
               const children=[...el.querySelectorAll('[class],[title],[aria-label]')].slice(0,12)
                 .map(x=>[typeof x.className==='string'?x.className:'',x.getAttribute('title')||'',x.getAttribute('aria-label')||''].filter(Boolean).join(':'))
-                .filter(Boolean).join(';');
+                .filter(Boolean).join(';').slice(0,220);
               const style=getComputedStyle(el);
               const marks=[...el.querySelectorAll('span,div')].slice(0,12).map(x=>{
                 const cs=getComputedStyle(x);
                 return cs.backgroundColor==='rgba(0, 0, 0, 0)'&&cs.backgroundImage==='none'?'':String(x.className||'')+':'+cs.backgroundColor+':'+cs.backgroundImage.slice(0,120);
-              }).filter(Boolean).join(';');
+              }).filter(Boolean).join(';').slice(0,180);
               const row=[iso,cls,el.disabled?'disabled':'',attributes,
                   children,(el.innerText||'').trim().replace(/\s+/g,' ').slice(0,90),
                   'bg='+style.backgroundColor+'; image='+style.backgroundImage.slice(0,120)+'; children='+marks].join(' | ');
