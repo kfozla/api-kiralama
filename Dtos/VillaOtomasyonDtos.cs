@@ -113,4 +113,12 @@ public class VillaDriveAktarRequest : VillaDriveRequest
     public List<string> DosyaIds { get; set; } = new();
 }
 
-public record VillaDriveDosya(string Id, string Ad, string MimeType, long Boyut, string? Md5);
+public record VillaDriveDosya(
+    string Id,
+    string Ad,
+    string MimeType,
+    long Boyut,
+    string? Md5)
+{
+    public string? KlasorYolu { get; init; }
+}

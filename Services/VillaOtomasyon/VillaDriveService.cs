@@ -34,7 +34,10 @@ public class VillaDriveService
         if (index < 0 || index + 1 >= parts.Length || !IdPattern.IsMatch(parts[index + 1]))
             throw new ArgumentException("Drive klasör ID'si bulunamadı.");
 
-        var key = QueryHelpers.ParseQuery(uri.Query)["resourcekey"].ToString();
+        var parameters = QueryHelpers.ParseQuery(uri.Query);
+        var key = parameters.TryGetValue("resourcekey", out var value)
+            ? value.ToString()
+            : "";
         if (key.Length > 0 && !IdPattern.IsMatch(key))
             throw new ArgumentException("Drive resource key geçersiz.");
         return (parts[index + 1], key.Length == 0 ? null : key);
@@ -76,87 +79,259 @@ public class VillaDriveService
             throw new InvalidOperationException("Google Drive servis hesabı doğrulanamadı.");
 
         using var json = JsonDocument.Parse(await VillaGuvenliWebService.ReadLimitedAsync(response.Content, 64 * 1024, ct));
-        _token = json.RootElement.GetProperty("access_token").GetString()
-            ?? throw new InvalidOperationException("Google Drive erişim anahtarı alınamadı.");
+        _token = ReadString(json.RootElement, "access_token");
+        if (string.IsNullOrWhiteSpace(_token))
+            throw new InvalidOperationException("Google Drive erişim anahtarı alınamadı.");
         return _token;
     }
 
     private async Task<HttpRequestMessage> RequestAsync(string url, string? resourceKeys, CancellationToken ct)
     {
-        var token = await TokenAsync(ct);
-        var apiKey = _configuration["VillaOtomasyon:Drive:ApiKey"];
+        // Herkese açık klasörler için API key önceliklidir.
+        // API key yoksa mevcut servis hesabı yöntemi kullanılır.
+        var apiKey = _configuration["VillaOtomasyon:Drive:ApiKey"]?.Trim();
+        var token = string.IsNullOrWhiteSpace(apiKey)
+            ? await TokenAsync(ct)
+            : null;
+
         if (token == null && string.IsNullOrWhiteSpace(apiKey))
-            throw new InvalidOperationException("Drive API anahtarı veya servis hesabı tanımlanmalı.");
+            throw new InvalidOperationException(
+                "Drive API anahtarı veya servis hesabı tanımlanmalı.");
 
         var request = new HttpRequestMessage(HttpMethod.Get, url);
-        if (token != null)
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        else
+        if (!string.IsNullOrWhiteSpace(apiKey))
             request.Headers.TryAddWithoutValidation("X-Goog-Api-Key", apiKey);
+        else
+            request.Headers.Authorization =
+                new AuthenticationHeaderValue("Bearer", token);
         if (!string.IsNullOrWhiteSpace(resourceKeys))
             request.Headers.TryAddWithoutValidation("X-Goog-Drive-Resource-Keys", resourceKeys);
         return request;
     }
 
-    public record DriveItem(VillaDriveDosya File, string? ResourceKey);
+    private const int MaxFolders = 100;
+    private const int MaxDepth = 10;
+    private const int MaxPages = 200;
+    private const int MaxPhotos = 500;
+    private const int MaxPhotoBytes = 10 * 1024 * 1024;
 
-    public async Task<List<DriveItem>> ListAsync(string url, CancellationToken ct)
+    private const string FolderMime = "application/vnd.google-apps.folder";
+
+    public record DriveItem(VillaDriveDosya File, string? ResourceKey)
     {
-        var folder = Folder(url);
-        var files = new List<DriveItem>();
-        string? pageToken = null;
-        string? resourceKeys = folder.ResourceKey == null ? null : folder.Id + "/" + folder.ResourceKey;
+        // Sadece backend içi: alt klasörlerde gereken resource key zinciri.
+        public string[] ParentResourceKeys { get; init; } = Array.Empty<string>();
+    }
 
-        // Sadece doğrudan klasörün altındaki desteklenen fotoğraflar.
-        var query = $"'{folder.Id}' in parents and trashed = false and " +
-                    "(mimeType = 'image/jpeg' or mimeType = 'image/png' or mimeType = 'image/webp')";
+    private record FolderNode(
+        string Id,
+        string Path,
+        int Depth,
+        string[] ResourceKeys);
 
-        for (int page = 0; page < 20; page++)
+    private static string? ReadString(JsonElement item, string property)
+    {
+        if (item.ValueKind != JsonValueKind.Object ||
+            !item.TryGetProperty(property, out var value) ||
+            value.ValueKind != JsonValueKind.String)
         {
-            var parameters = new Dictionary<string, string?>
-            {
-                ["q"] = query,
-                ["fields"] = "nextPageToken,files(id,name,mimeType,size,md5Checksum,resourceKey)",
-                ["pageSize"] = "100",
-                ["orderBy"] = "name",
-                ["supportsAllDrives"] = "true",
-                ["includeItemsFromAllDrives"] = "true",
-                ["pageToken"] = pageToken
-            };
-            using var request = await RequestAsync(QueryHelpers.AddQueryString(BaseUrl, parameters), resourceKeys, ct);
-            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-            if (!response.IsSuccessStatusCode)
-                throw new InvalidOperationException("Drive klasörü okunamadı. Paylaşım/servis hesabı yetkisini kontrol edin.");
-
-            using var json = JsonDocument.Parse(await VillaGuvenliWebService.ReadLimitedAsync(response.Content, 512 * 1024, ct));
-            foreach (var item in json.RootElement.GetProperty("files").EnumerateArray())
-            {
-                var id = item.GetProperty("id").GetString() ?? "";
-                if (!IdPattern.IsMatch(id))
-                    continue;
-                if (!item.TryGetProperty("size", out var size) || !long.TryParse(size.GetString(), out var length) ||
-                    length <= 0 || length > 10 * 1024 * 1024)
-                    continue;
-
-                var key = item.TryGetProperty("resourceKey", out var k) ? k.GetString() : null;
-                if (key != null && !IdPattern.IsMatch(key))
-                    continue;
-
-                files.Add(new(new VillaDriveDosya(id,
-                    item.GetProperty("name").GetString() ?? id,
-                    item.GetProperty("mimeType").GetString() ?? "",
-                    length,
-                    item.TryGetProperty("md5Checksum", out var md5) ? md5.GetString() : null), key));
-                if (files.Count > 500)
-                    throw new ArgumentException("Klasörde 500'den fazla uygun fotoğraf var; daha küçük klasör kullanın.");
-            }
-
-            pageToken = json.RootElement.TryGetProperty("nextPageToken", out var next) ? next.GetString() : null;
-            if (string.IsNullOrEmpty(pageToken))
-                return files;
+            return null;
         }
 
-        throw new ArgumentException("Drive klasör listeleme sınırı aşıldı.");
+        return value.GetString();
+    }
+
+    private static string[] AddResourceKey(
+        string[] existing, string id, string? key)
+    {
+        if (string.IsNullOrEmpty(key))
+            return existing;
+
+        if (!IdPattern.IsMatch(key))
+            throw new InvalidOperationException(
+                "Google Drive geçersiz resource key döndürdü.");
+
+        return existing
+            .Append(id + "/" + key)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    private static long ReadSize(JsonElement item)
+    {
+        if (!item.TryGetProperty("size", out var value))
+            return 0;
+
+        if (value.ValueKind == JsonValueKind.Number &&
+            value.TryGetInt64(out var number))
+            return number;
+
+        if (value.ValueKind == JsonValueKind.String &&
+            long.TryParse(value.GetString(), out var length))
+            return length;
+
+        return 0;
+    }
+
+    public async Task<List<DriveItem>> ListAsync(
+        string url, CancellationToken ct)
+    {
+        var root = Folder(url);
+        var queue = new Queue<FolderNode>();
+        var visitedFolders = new HashSet<string>(StringComparer.Ordinal);
+        var visitedFiles = new HashSet<string>(StringComparer.Ordinal);
+        var photos = new List<DriveItem>();
+        var pages = 0;
+
+        var rootKeys = AddResourceKey(
+            Array.Empty<string>(), root.Id, root.ResourceKey);
+
+        queue.Enqueue(new FolderNode(
+            root.Id, "Ana klasör", 0, rootKeys));
+        visitedFolders.Add(root.Id);
+
+        // BFS: ana klasör ve bütün erişilebilir gerçek alt klasörler.
+        // Drive shortcut dosyaları takip edilmez.
+        while (queue.Count > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            var folder = queue.Dequeue();
+            string? pageToken = null;
+
+            do
+            {
+                if (++pages > MaxPages)
+                    throw new ArgumentException(
+                        "Drive listeleme sayfa sınırı aşıldı.");
+
+                // MIME filtresini burada uygulamıyoruz:
+                // fotoğrafların yanı sıra alt klasörleri de keşfetmek gerekiyor.
+                var parameters = new Dictionary<string, string?>
+                {
+                    ["q"] = $"'{folder.Id}' in parents and trashed = false",
+                    ["fields"] =
+                        "nextPageToken,files(id,name,mimeType,size,md5Checksum,resourceKey)",
+                    ["pageSize"] = "100",
+                    ["orderBy"] = "name",
+                    ["supportsAllDrives"] = "true",
+                    ["includeItemsFromAllDrives"] = "true"
+                };
+
+                if (!string.IsNullOrEmpty(pageToken))
+                    parameters["pageToken"] = pageToken;
+
+                using var request = await RequestAsync(
+                    QueryHelpers.AddQueryString(BaseUrl, parameters),
+                    string.Join(",", folder.ResourceKeys),
+                    ct);
+
+                using var response = await _http.SendAsync(
+                    request, HttpCompletionOption.ResponseHeadersRead, ct);
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    throw new InvalidOperationException(
+                        $"Drive klasörü okunamadı (HTTP {(int)response.StatusCode}). " +
+                        "Klasör ve alt klasörlerin paylaşım/indirme yetkisini kontrol edin.");
+                }
+
+                using var json = JsonDocument.Parse(
+                    await VillaGuvenliWebService.ReadLimitedAsync(
+                        response.Content, 512 * 1024, ct));
+
+                var result = json.RootElement;
+                if (result.ValueKind != JsonValueKind.Object)
+                    throw new InvalidOperationException(
+                        "Google Drive beklenmeyen bir yanıt döndürdü.");
+
+                if (result.TryGetProperty("files", out var items))
+                {
+                    if (items.ValueKind != JsonValueKind.Array)
+                        throw new InvalidOperationException(
+                            "Google Drive dosya listesi geçersiz.");
+
+                    foreach (var item in items.EnumerateArray())
+                    {
+                        var id = ReadString(item, "id");
+                        var mime = ReadString(item, "mimeType");
+
+                        if (string.IsNullOrEmpty(id) ||
+                            !IdPattern.IsMatch(id) ||
+                            string.IsNullOrEmpty(mime))
+                            continue;
+
+                        var name = ReadString(item, "name") ?? id;
+                        var key = ReadString(item, "resourceKey");
+
+                        if (mime == FolderMime)
+                        {
+                            if (!visitedFolders.Add(id))
+                                continue;
+
+                            if (folder.Depth >= MaxDepth ||
+                                visitedFolders.Count > MaxFolders)
+                            {
+                                throw new ArgumentException(
+                                    "Drive alt klasör sınırı aşıldı. " +
+                                    "Daha küçük bir klasör seçin.");
+                            }
+
+                            queue.Enqueue(new FolderNode(
+                                id,
+                                folder.Path + "/" + name,
+                                folder.Depth + 1,
+                                AddResourceKey(folder.ResourceKeys, id, key)));
+
+                            continue;
+                        }
+
+                        // Video, ZIP, PDF, shortcut ve diğer türleri atla.
+                        if (mime is not ("image/jpeg" or "image/png" or "image/webp"))
+                            continue;
+
+                        var length = ReadSize(item);
+
+                        if (length <= 0 || length > MaxPhotoBytes)
+                            continue;
+
+                        if (!string.IsNullOrEmpty(key) &&
+                            !IdPattern.IsMatch(key))
+                            throw new InvalidOperationException(
+                                "Google Drive geçersiz fotoğraf resource key değeri döndürdü.");
+
+                        if (!visitedFiles.Add(id))
+                            continue;
+
+                        if (photos.Count >= MaxPhotos)
+                            throw new ArgumentException(
+                                "Klasörde 500'den fazla uygun fotoğraf var. " +
+                                "Daha küçük bir klasör seçin.");
+
+                        var file = new VillaDriveDosya(
+                            id,
+                            name,
+                            mime,
+                            length,
+                            ReadString(item, "md5Checksum"))
+                        {
+                            KlasorYolu = folder.Path
+                        };
+
+                        photos.Add(new DriveItem(file, key)
+                        {
+                            ParentResourceKeys = folder.ResourceKeys
+                        });
+                    }
+                }
+
+                // files alanı yoksa bu sayfa boş kabul edilir.
+                // nextPageToken varsa diğer sayfaları yine kontrol et.
+                pageToken = ReadString(result, "nextPageToken");
+            }
+            while (!string.IsNullOrEmpty(pageToken));
+        }
+
+        return photos;
     }
 
     public async Task<byte[]> DownloadAsync(string folderUrl, DriveItem item, CancellationToken ct)
@@ -165,17 +340,18 @@ public class VillaDriveService
         if (!IdPattern.IsMatch(item.File.Id))
             throw new ArgumentException("Drive dosya ID'si geçersiz.");
 
-        var keys = new List<string>();
-        if (folder.ResourceKey != null) keys.Add(folder.Id + "/" + folder.ResourceKey);
-        if (item.ResourceKey != null) keys.Add(item.File.Id + "/" + item.ResourceKey);
+        var keys = AddResourceKey(
+            item.ParentResourceKeys, folder.Id, folder.ResourceKey);
+        keys = AddResourceKey(keys, item.File.Id, item.ResourceKey);
 
         var url = BaseUrl + "/" + item.File.Id + "?alt=media&supportsAllDrives=true";
         using var request = await RequestAsync(url, string.Join(",", keys), ct);
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException("Drive fotoğrafı indirilemedi.");
+            throw new InvalidOperationException(
+                $"Drive fotoğrafı indirilemedi (HTTP {(int)response.StatusCode}).");
 
-        var data = await VillaGuvenliWebService.ReadLimitedAsync(response.Content, 10 * 1024 * 1024, ct);
+        var data = await VillaGuvenliWebService.ReadLimitedAsync(response.Content, MaxPhotoBytes, ct);
 
         if (data.LongLength != item.File.Boyut ||
             (item.File.Md5 != null && !Convert.ToHexString(MD5.HashData(data))
