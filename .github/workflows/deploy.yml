@@ -33,6 +33,7 @@ jobs:
           name: backend-publish
           path: ./publish/
           retention-days: 1
+	  include-hidden-files: true
 
   deploy:
     needs: build
