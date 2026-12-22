@@ -166,32 +166,59 @@ public class VillaGuvenliWebService
 
         if (includeInfo)
         {
-            foreach (var item in document.QuerySelectorAll("iframe[src],a[href]"))
+            // Belge etiketi header/footer içinde de bulunabilir.
+            var bodyText = new StringBuilder();
+            if (document.Body != null)
+                AppendText(document.Body, bodyText);
+
+            var permit = VillaKaynakVeri.ReadPermit(bodyText.ToString());
+            if (permit != null)
+                AppendExtra(output, "Villa izin belgesi:",
+                    "T.C. Kültür ve Turizm Bakanlığı Belge No: " + permit);
+
+            var pins = new HashSet<string>();
+            foreach (var item in document.QuerySelectorAll(
+                "iframe[src],a[href],img[src],[data-href],[data-url],[data-src],[data-map-url]"))
             {
-                var raw = item.GetAttribute("src") ?? item.GetAttribute("href");
-                if (string.IsNullOrWhiteSpace(raw) ||
-                    !Uri.TryCreate(uri, raw, out var map) || map.Scheme != "https")
-                    continue;
-
-                // Yandex harita merkezini değil, sadece açık pt işaretçi parametresini al.
-                var host = map.IdnHost.ToLowerInvariant();
-                if (host != "yandex.com" && host != "yandex.ru" &&
-                    host != "yandex.com.tr" && host != "maps.yandex.com" &&
-                    host != "maps.yandex.ru" && host != "maps.yandex.com.tr")
-                    continue;
-
-                var query = QueryHelpers.ParseQuery(map.Query);
-                if (!query.TryGetValue("pt", out var marker))
-                    continue;
-
-                var value = marker.ToString();
-                // Birden fazla pin varsa hangisinin villa olduğu kesin değil.
-                if (!Regex.IsMatch(value,
-                    @"^[+-]?\d{1,3}\.\d+,[+-]?\d{1,3}\.\d+(?:,[a-zA-Z0-9_-]+)?$"))
-                    continue;
-
-                AppendExtra(output, "Yandex marker pt (longitude,latitude):", value);
+                foreach (var attr in new[] { "href", "src", "data-href", "data-url", "data-src", "data-map-url" })
+                {
+                    var pin = VillaKaynakVeri.MapEvidence(item.GetAttribute(attr), uri);
+                    if (pin != null)
+                        pins.Add(pin);
+                }
             }
+
+            foreach (var script in document.QuerySelectorAll("script:not([src])"))
+            {
+                try
+                {
+                    foreach (var pin in VillaKaynakVeri.ScriptMapEvidence(script.TextContent))
+                        pins.Add(pin);
+                }
+                catch (RegexMatchTimeoutException) { }
+            }
+
+            foreach (var pin in pins)
+                AppendExtra(output, "Yandex villa işaretçisi:", pin);
+        }
+
+        if (includeCalendar)
+        {
+            var nights = VillaKaynakVeri.CalendarCells(document).ToHashSet();
+
+            // İlanın gömülü takvim dizileri, açık tarih ve doluluk anahtarı varsa.
+            foreach (var script in document.QuerySelectorAll("script:not([src])"))
+            {
+                try
+                {
+                    foreach (var night in VillaKaynakVeri.CalendarArrays(script.TextContent))
+                        nights.Add(night);
+                }
+                catch (RegexMatchTimeoutException) { }
+            }
+
+            foreach (var night in nights.OrderBy(x => x).Take(1096))
+                AppendExtra(output, "Calendar explicit occupied night:", night);
         }
 
         foreach (var element in document.QuerySelectorAll(
@@ -314,6 +341,10 @@ public class VillaGuvenliWebService
                 if (data.Length > ExtraLimit - output.Length || SensitiveData.IsMatch(data))
                     throw new InvalidOperationException("JSON kaynak verisi aktarıma uygun değil.");
 
+                if (kind == "calendar" && template.Contains("{slug}", StringComparison.Ordinal))
+                    foreach (var night in VillaKaynakVeri.CalendarArrays(data).Distinct())
+                        AppendExtra(output, "Calendar explicit occupied night:", night);
+
                 AppendExtra(output, "Verified configured public " + kind + " JSON:", data);
             }
             catch (Exception ex) when (!callerToken.IsCancellationRequested &&
@@ -349,7 +380,7 @@ public class VillaGuvenliWebService
             AppendText(document.Body, output);
 
         var text = output.ToString();
-        return text[..Math.Min(text.Length, 35_000)] + "\n" + extra;
+        return extra.ToString() + "\n" + text[..Math.Min(text.Length, 35_000)];
     }
 
     internal static bool RelevantBrowserData(string data, bool info, bool calendar)
@@ -418,7 +449,7 @@ public class VillaGuvenliWebService
 
             const int maxChars = 90_000;
             return (uri.AbsoluteUri,
-                source[..Math.Min(source.Length, maxChars)] + "\n" + extra,
+                extra.ToString() + "\n" + source[..Math.Min(source.Length, maxChars)],
                 source.Length > maxChars || extra.Length >= ExtraLimit, warnings);
         }
 
