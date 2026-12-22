@@ -132,15 +132,15 @@ public class VillaGuvenliWebService
     private const int ExtraLimit = 40_000;
 
     private static readonly Regex MapData = new(
-        @"GeoCoordinates|ymaps\s*\.\s*Placemark|\b(?:latitude|longitude|latlng|coordinates|markerPosition|placemark)\b",
+        @"GeoCoordinates|google\s*\.\s*maps\s*\.\s*Marker|ymaps\s*\.\s*Placemark|\b(?:latitude|longitude|latlng|coordinates|markerPosition|placemark)\b",
         RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(250));
 
     private static readonly Regex CalendarData = new(
-        @"booked[_-]?dates|unavailable[_-]?dates|closed[_-]?dates|occupied[_-]?dates|blocked[_-]?dates|reserved[_-]?dates|disabled[_-]?dates|availability|calendar|takvim|doluluk",
+        @"booked[_-]?dates|unavailable[_-]?dates|closed[_-]?dates|occupied[_-]?dates|blocked[_-]?dates|reserved[_-]?dates|disabled[_-]?dates|availability|calendar|takvim|doluluk|reservationDates|occupied|unavailable|booked|blocked|doluTarih|kapaliTarih",
         RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(250));
 
     private static readonly Regex SensitiveData = new(
-        @"api[_-]?key|access[_-]?token|authorization|password|secret|bearer\s|customer|guestName|phoneNumber|email",
+        @"api[_-]?key|access[_-]?token|authorization|password|secret|bearer\s|customer|guestName|phoneNumber|email|musteri|guestPhone",
         RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(250));
 
     private static void AppendExtra(StringBuilder output, string label, string value)
@@ -326,6 +326,40 @@ public class VillaGuvenliWebService
 
         if (includeCalendar && !foundCalendarSource)
             warnings.Add("Canlı takvim API kaynağı tanımlı değil; yalnızca ilanın HTML ve gömülü takvim verileri incelendi.");
+    }
+
+    // Dinamik HTML de aynı metin ve kanıt filtresinden geçirilir.
+    internal static string ExtractRenderedHtml(string html, Uri uri,
+        bool includeInfo, bool includeCalendar)
+    {
+        var document = new HtmlParser().ParseDocument(html);
+        var extra = new StringBuilder();
+        CollectEmbedded(document, uri, includeInfo, includeCalendar, extra);
+
+        foreach (var item in document.QuerySelectorAll(
+                     "script,style,noscript,iframe,nav,footer,header"))
+            item.Remove();
+
+        var output = new StringBuilder();
+        foreach (var row in document.QuerySelectorAll("tr"))
+            output.AppendLine(string.Join(" | ", row.QuerySelectorAll("th,td")
+                .Select(c => c.TextContent.Trim())));
+
+        if (document.Body != null)
+            AppendText(document.Body, output);
+
+        var text = output.ToString();
+        return text[..Math.Min(text.Length, 35_000)] + "\n" + extra;
+    }
+
+    internal static bool RelevantBrowserData(string data, bool info, bool calendar)
+    {
+        if (string.IsNullOrWhiteSpace(data) || data.Length > 30_000 ||
+            SensitiveData.IsMatch(data))
+            return false;
+
+        return (info && MapData.IsMatch(data)) ||
+               (calendar && CalendarData.IsMatch(data));
     }
 
     public async Task<(string Url, string Text, bool Truncated, List<string> Warnings)> ReadAsync(
