@@ -21,8 +21,21 @@ internal static class VillaDonemVeri
         @"₺\s*(?<n>\d[\d.,]*)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    private static bool Amount(string text, out decimal value) =>
-        decimal.TryParse(text, NumberStyles.Number, Tr, out value);
+    private static bool Amount(string text, out decimal value)
+    {
+        value = 0;
+        if (text.Length is 0 or > 20) return false;
+
+        // 12.000 → 12000, 12.00 → 12. Ondalık noktayı körlemesine silme.
+        var culture = Regex.IsMatch(text, @"^(?:[0-9]+|[0-9]{1,3}(?:\.[0-9]{3})+)(?:,[0-9]{1,2})?$")
+            ? Tr : CultureInfo.InvariantCulture;
+        if (culture != Tr &&
+            !Regex.IsMatch(text, @"^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]{1,2})?$"))
+            return false;
+
+        return decimal.TryParse(text, NumberStyles.Number, culture, out value) &&
+            value > 0 && value <= 999_999_999m;
+    }
 
     // Fiyat metni: kullanıcının gösterdiği haftalık+gecelik düzen. İndirimli
     // ve eski fiyat birlikte varsa haftalık/7 ile eşleşen gerçek geceliği al.
@@ -106,16 +119,73 @@ internal static class VillaDonemVeri
         return first <= last && last != DateOnly.MaxValue && last.DayNumber - first.DayNumber <= 366;
     }
 
+    // Kart dışındaki gecelikler, temizlik ücretleri ve diğer aylar eşleşmeye katılmaz.
+    private sealed record PriceCard(DateOnly First, DateOnly Last, decimal Amount,
+        string Unit, string Text, bool Exclusive);
+
+    private static readonly Regex Lira = new(
+        @"(?:₺|\bTL\b|\bTRY\b)\s*(?<n>[0-9][0-9.,]*)(?![0-9])|(?<![0-9.,])(?<n>[0-9][0-9.,]*)\s*(?:TL\b|TRY\b|₺(?!\s*[0-9]))",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    private static PriceCard? ParsePriceCard(string card)
+    {
+        if (string.IsNullOrWhiteSpace(card) || card.Length > 3500) return null;
+        var text = Regex.Replace(card, @"\s+", " ").Trim();
+        var dates = Ranges.Matches(text);
+        if (dates.Count != 1 || !TryPrintedRange(dates[0], out var first, out var last))
+            return null;
+
+        var terms = SemanticText(text);
+        var exclusive = Regex.IsMatch(terms, @"\b(?:cikis|haric|check out|checkout|exclusive)\b");
+        if (Regex.IsMatch(terms, @"\b(?:temizlik|depozito|komisyon|ek ucret|deposit|cleaning|usd|eur|gbp)\b") ||
+            text.IndexOfAny(new[] { '€', '$', '£' }) >= 0) return null;
+
+        // Tarihteki yıl, hemen yanındaki ₺ simgesine ait bir tutar olamaz.
+        var remaining = text.Remove(dates[0].Index, dates[0].Length).Insert(dates[0].Index, " ");
+        var amounts = Lira.Matches(remaining);
+        var weekly = Regex.IsMatch(terms, @"\b(?:haftalik|weekly|hafta|week)\b");
+        var nightly = Regex.IsMatch(terms, @"\b(?:gecelik|nightly|per night)\b");
+        if (amounts.Count != 1 || (weekly && nightly) ||
+            !Amount(amounts[0].Groups["n"].Value, out var amount))
+            return null;
+
+        return new PriceCard(first, last, amount, weekly ? "haftalik" : nightly ? "gecelik" : "",
+            text, exclusive);
+    }
+
+    // Birimsiz tek tutar yalnız AI ile karşılaştırılır. Doğrudan kayıt için birim zorunlu.
+    internal static List<VillaFiyatDonemi> ReadNightlyCards(IEnumerable<string> cards)
+    {
+        var output = new List<VillaFiyatDonemi>();
+        foreach (var text in cards)
+        {
+            var card = ParsePriceCard(text);
+            if (card == null || card.Unit != "gecelik") continue;
+            var end = card.Exclusive ? card.Last : card.Last.AddDays(1);
+            if (end <= card.First) continue;
+            output.Add(new VillaFiyatDonemi
+            {
+                BaslangicTarihi = card.First,
+                BitisTarihi = end,
+                GecelikFiyat = card.Amount,
+                ParaBirimi = "TRY",
+                Kanit = VillaGuvenliWebService.Clip(card.Text, 1200)
+            });
+        }
+        return output;
+    }
+
     // Birebir kanıt bulunamayan dönemleri silmek yerine önizlemede işaretle.
     // Biçim, para birimi, dönem türü ve çakışma kontrolleri devam eder.
     internal const string ReviewPrefix = "[KONTROL GEREKİYOR] ";
 
     internal static List<VillaHamFiyat> ValidateAiPrices(IEnumerable<VillaHamFiyat> raw,
-        string source, List<string> warnings)
+        string source, List<string> warnings, IEnumerable<string>? cards = null)
     {
+        var priceCards = (cards ?? Array.Empty<string>()).Select(ParsePriceCard)
+            .OfType<PriceCard>().ToList();
         var accepted = new List<VillaHamFiyat>();
         var rejected = 0;
-        var review = 0;
 
         static string Flat(string value) => Regex.Replace(value, @"\s+", " ").Trim();
         var flatSource = Flat(source);
@@ -135,42 +205,46 @@ internal static class VillaDonemVeri
                 !proof.Contains("...") && !proof.Contains('…') &&
                 flatSource.Contains(proof, StringComparison.OrdinalIgnoreCase);
 
-            var currency = Regex.IsMatch(proof, @"₺|\b(?:TRY|TL)\b", RegexOptions.IgnoreCase);
-            var money = Regex.Matches(proof, @"(?<!\d)\d[\d.,]*(?!\d)").Cast<Match>();
-            var amount = money.Any(m =>
-                (decimal.TryParse(m.Value, NumberStyles.Number, Tr, out var tr) && tr == row.Tutar) ||
-                (decimal.TryParse(m.Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var inv) && inv == row.Tutar));
-
-            var dates = false;
+            var verified = false;
             var endKind = row.BitisTuru;
             if (row.KaynakTuru == "donem_tablosu")
             {
-                // Açık tablo son yazılan geceyi kapsar. API çıkış türünü
-                // aynı varsayımla değiştirmiyoruz.
-                var exclusive = Regex.IsMatch(proof, @"\b(?:çıkış|cikis|hariç|haric|checkout|exclusive)\b",
-                    RegexOptions.IgnoreCase);
-                if (!exclusive) endKind = "son_gece";
+                var candidates = priceCards.Where(x => x.First == a && x.Last == b).ToList();
+                if (candidates.Count == 0 && literal && ParsePriceCard(proof) is { } printed &&
+                    printed.First == a && printed.Last == b)
+                    candidates.Add(printed);
 
-                if (TryPrintedRange(Ranges.Match(proof), out var first, out var last))
-                    dates = first == a && last == b;
+                // Aynı dönem birden fazla görünümde tekrarlanabilir. Farklı tutar veya
+                // farklı bitiş anlamı varsa otomatik doğrulama yapma.
+                if (candidates.Count > 0 && candidates.All(x =>
+                    x.Amount == row.Tutar && x.Exclusive == candidates[0].Exclusive &&
+                    (x.Unit == row.TutarBirim || (x.Unit == "" && row.TutarBirim == "gecelik"))))
+                {
+                    var card = candidates[0];
+                    verified = true;
+                    proof = card.Text;
+                    endKind = card.Exclusive ? "cikis" : "son_gece";
+                }
+                else
+                {
+                    var exclusive = Regex.IsMatch(SemanticText(proof),
+                        @"\b(?:cikis|haric|checkout|check out|exclusive)\b");
+                    if (candidates.Count > 0 && candidates.All(x => x.Exclusive))
+                        exclusive = true;
+                    endKind = exclusive ? "cikis" : "son_gece";
+                    if (literal && candidates.Count == 0 && row.TutarBirim == "gecelik")
+                    {
+                        var direct = ReadExplicitPrices(proof);
+                        verified = direct.Count == 1 && direct[0].BaslangicTarihi == a &&
+                            direct[0].BitisTarihi.AddDays(-1) == b &&
+                            direct[0].GecelikFiyat == row.Tutar && !exclusive;
+                    }
+                }
             }
-
-            if (!dates)
+            else if (literal && proof.StartsWith('{') && proof.EndsWith('}'))
             {
-                bool ContainsDate(DateOnly day) => new[] {
-                    day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                    day.ToString("d.M.yyyy", CultureInfo.InvariantCulture),
-                    day.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture),
-                    day.ToString("d/M/yyyy", CultureInfo.InvariantCulture),
-                    day.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture),
-                    day.ToString("d MMMM yyyy", Tr),
-                    day.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)
-                }.Any(x => proof.Contains(x, StringComparison.OrdinalIgnoreCase));
-                dates = ContainsDate(a) && ContainsDate(b);
+                verified = ApiPriceMatches(proof, row);
             }
-
-            var verified = literal && currency && amount && dates;
-            if (!verified) review++;
 
             accepted.Add(new VillaHamFiyat
             {
@@ -186,14 +260,44 @@ internal static class VillaDonemVeri
             });
         }
         if (rejected > 0)
-            warnings.Add($"V9: {rejected} biçim veya kaynak türü geçersiz fiyat önerisi atlandı.");
-        if (review > 0)
-            warnings.Add($"V9: {review} AI fiyat önerisinin kanıtı birebir eşleşmedi; geçerli ve çakışmayanlar KONTROL GEREKİYOR etiketiyle önizlenir.");
+            warnings.Add($"V10: {rejected} biçim veya kaynak türü geçersiz fiyat önerisi atlandı.");
         return accepted;
     }
 
+    private static bool ApiPriceMatches(string proof, VillaHamFiyat row)
+    {
+        try
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(proof);
+            var item = json.RootElement;
+            if (item.ValueKind != System.Text.Json.JsonValueKind.Object) return false;
+            var fields = item.EnumerateObject().ToList();
+
+            bool HasDate(string names, string? date) => fields.Any(x =>
+                Regex.IsMatch(SemanticText(x.Name), names) &&
+                x.Value.ValueKind == System.Text.Json.JsonValueKind.String &&
+                x.Value.GetString() == date);
+
+            var amountNames = row.TutarBirim == "haftalik"
+                ? @"^(?:haftalik fiyat|weekly price|weekly rate)$"
+                : @"^(?:gecelik fiyat|nightly price|nightly rate|price per night)$";
+            return HasDate(@"^(?:start|from|start date|baslangic tarihi)$", row.BaslangicTarihi) &&
+                HasDate(@"^(?:end|to|end date|bitis tarihi)$", row.BitisTarihi) &&
+                fields.Any(x => Regex.IsMatch(SemanticText(x.Name), amountNames) &&
+                    x.Value.ValueKind == System.Text.Json.JsonValueKind.Number &&
+                    x.Value.TryGetDecimal(out var value) && value == row.Tutar) &&
+                fields.Any(x => Regex.IsMatch(SemanticText(x.Name), @"^(?:currency|para birimi)$") &&
+                    x.Value.ValueKind == System.Text.Json.JsonValueKind.String &&
+                    x.Value.GetString() is "TRY" or "TL");
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
+    }
+
     // Günlük fiyat fallback yalnız dönem tablosu/API sonucu bulunmadığında.
-    // V7'nin gerçek ISO tarihli hücre metninden yalnız o güne ait TL tutarı.
+    // Gerçek ISO tarihli hücre metninden yalnız o güne ait TL tutarı.
     // Ay başlığı veya komşu hücreden fiyat çıkarma.
     internal static List<VillaFiyatDonemi> ReadDatedDailyPrices(string calendar, DateOnly today,
         List<string> warnings)
@@ -228,7 +332,7 @@ internal static class VillaDonemVeri
                 });
         }
         if (result.Count > 0)
-            warnings.Add("V9: Açık fiyat dönemi bulunamadı; yalnız gerçek tarihli tekil günlük TL fiyatları önizlendi. Eksik günler doldurulmadı.");
+            warnings.Add("V10: Açık fiyat dönemi bulunamadı; yalnız gerçek tarihli tekil günlük TL fiyatları önizlendi. Eksik günler doldurulmadı.");
         return result.Take(200).ToList();
     }
 
@@ -286,7 +390,7 @@ internal static class VillaDonemVeri
             });
         }
         if (rejected > 0)
-            warnings.Add($"V9: {rejected} fiyat satırı tarih türü/para birimi/tutar veya tarih sınırı belirsiz/geçersiz olduğu için atlandı.");
+            warnings.Add($"V10: {rejected} fiyat satırı tarih türü/para birimi/tutar veya tarih sınırı belirsiz/geçersiz olduğu için atlandı.");
         return rows;
     }
 
@@ -337,8 +441,8 @@ internal static class VillaDonemVeri
             output.Add(row);
         }
         if (conflicts > 0)
-            warnings.Add($"V9: {conflicts} örtüşen/çelişkili fiyat önerisi atlandı; fiyat tablosunu panelde kontrol edin.");
-        if (output.Count > 200) warnings.Add("V9: Fiyat önizlemesi 200 dönem ile sınırlı.");
+            warnings.Add($"V10: {conflicts} örtüşen/çelişkili fiyat önerisi atlandı; fiyat tablosunu panelde kontrol edin.");
+        if (output.Count > 200) warnings.Add("V10: Fiyat önizlemesi 200 dönem ile sınırlı.");
         return output.OrderBy(x => x.BaslangicTarihi).Take(200).ToList();
     }
 
@@ -353,28 +457,168 @@ internal static class VillaDonemVeri
         return Regex.Replace(text, @"[^a-z0-9]+", " ").Trim();
     }
 
-    private const string Occupied = @"(?:dolu|booked|reserved|occupied|blocked|bloke|rezerve|rezervasyon)";
+    private const string Occupied = @"(?:dolu|booked|reserved|occupied|blocked|bloke|rezerve)";
     private const string Arrival = @"(?:giris|arrival|check in|checkin|start|baslangic)";
     private const string Departure = @"(?:cikis|departure|check out|checkout|end|bitis)";
 
-    private static bool HasOccupancy(string semantic) =>
-        Regex.IsMatch(semantic, $@"\b{Occupied}\b") &&
-        !Regex.IsMatch(semantic, $@"\b(?:not|no|is not) {Occupied}\b|\b{Occupied} (?:false|0|degil|yok)\b");
-
-    private static bool SupportsMarker(string evidence, string kind)
+    private static bool ReservationBoundary(string text, string direction)
     {
-        var normalized = SemanticText(evidence);
-        if (!HasOccupancy(normalized)) return false;
+        // items-start ve justify-end gibi CSS ifadeleri bir rezervasyon sınırı olamaz.
+        text = Regex.Replace(text, @"\b(?:items|self|content|text|justify|place|align|flex) (?:start|end)\b", " ");
+        const string booking = @"(?:dolu|booked|reserved|occupied|blocked|rezerve|booking|reservation|rezervasyon|bloke)";
+        return Regex.IsMatch(text,
+            $@"\b(?:{booking} (?:day )?{direction}|{direction} {booking})\b");
+    }
 
-        var arrival = Regex.IsMatch(normalized, $@"\b{Arrival}\b");
-        var departure = Regex.IsMatch(normalized, $@"\b{Departure}\b");
-        return kind switch
+    private static bool Permission(string text, string direction)
+    {
+        if (Regex.IsMatch(text, $@"\b{direction} (?:yapilamaz|yasak|not allowed|disabled|false)\b"))
+            return false;
+
+        return Regex.IsMatch(text,
+            $@"\b(?:(?:sadece|yalnizca|only|allow|can) {direction}|{direction} (?:yapilabilir|mumkun|izni|serbest|only|allowed|possible|available))\b");
+    }
+
+    private static HashSet<string> OccupiedLegend(string[] lines)
+    {
+        var entries = lines.Where(x => x.StartsWith("LEGEND ITEM | ", StringComparison.Ordinal))
+            .Select(x => x.Split(" | ", StringSplitOptions.None))
+            .Where(x => x.Length == 4)
+            .SelectMany(x => x[3].Split(';').Select(color => new
+            {
+                Color = color.Trim(),
+                IsFull = Regex.IsMatch(SemanticText(x[1]),
+                    @"^(?:dolu|rezerve|booked|reserved|occupied|blocked|kapali)(?: gece| gun| tarih| gunler| tarihler| geceler)?$")
+            }));
+        return entries.Where(x => x.Color.StartsWith("rgb(", StringComparison.Ordinal) &&
+                    x.Color is not ("rgb(255, 255, 255)" or "rgb(0, 0, 0)"))
+            .GroupBy(x => x.Color).Where(g => g.All(x => x.IsFull))
+            .Select(g => g.Key).ToHashSet();
+    }
+
+    private sealed class DaySignals
+    {
+        public bool Start;
+        public bool End;
+        public bool Full;
+        public bool Available;
+        public bool AllowIn;
+        public bool AllowOut;
+        public bool Color;
+        public bool PermissionOnly => AllowIn != AllowOut && !Start && !End;
+        public bool ConfirmedNight => (Full || Color) && !Available && !AllowIn && !AllowOut &&
+            !Start && !End;
+    }
+
+    private static void ReadCell(string[] cell, DaySignals day, HashSet<string> colors)
+    {
+        // Bir sınıfın son kelimesi ile başka bir alanın ilk kelimesini birleştirme.
+        foreach (var field in new[] { cell[1], cell[3], cell[4], cell[5] })
         {
-            "giris" => arrival,
-            "cikis" => departure,
-            "dolu_gece" => !arrival && !departure,
-            _ => false
-        };
+            foreach (var part in field.Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var text = SemanticText(part);
+                if (text.Length == 0) continue;
+                // Stil sınıflarındaki konum sözcüklerini ve olumsuz veri
+                // niteliklerini bir dolu geceye dönüştürme.
+                if (Regex.IsMatch(text,
+                    @"\b(?:unbooked|not booked|not occupied|not reserved|not blocked|not full|dolu degil|dolu yok)\b"))
+                    continue;
+                var allowIn = Permission(text, @"(?:giris|check in|checkin)");
+                var allowOut = Permission(text, @"(?:cikis|check out|checkout)");
+                day.AllowIn |= allowIn;
+                day.AllowOut |= allowOut;
+                if (allowIn || allowOut) continue;
+
+                if (Regex.IsMatch(text,
+                    $@"\b(?:not|no|is not) {Occupied}\b|\b{Occupied} (?:false|0|degil|yok)\b|\b(?:not available|musait degil|available false)\b"))
+                    continue;
+
+                if (Regex.IsMatch(text, @"\b(?:musait|available|bos)\b"))
+                    day.Available = true;
+
+                day.Start |= ReservationBoundary(text, Arrival);
+                day.End |= ReservationBoundary(text, Departure);
+                day.Full |= Regex.IsMatch(text, $@"\b{Occupied}\b");
+            }
+        }
+
+        // Yalnız tam hücrenin düz arka planı. Yarım gün gradyanı veya küçük
+        // bir alt simge, bütün geceyi rezerve etmeye yetmez.
+        var background = cell[6].Split(';', 3);
+        if (background.Length >= 2 && background[0].StartsWith("bg=", StringComparison.Ordinal) &&
+            background[1].Trim() == "image=none" && colors.Contains(background[0][3..]))
+            day.Color = true;
+    }
+
+    private static Dictionary<DateOnly, DaySignals> ReadDays(string calendar)
+    {
+        var lines = calendar.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        var colors = OccupiedLegend(lines);
+        var days = new Dictionary<DateOnly, DaySignals>();
+        foreach (var line in lines)
+        {
+            var cell = line.TrimEnd('\r').Split(" | ", StringSplitOptions.None);
+            if (cell.Length != 7 || !TryDate(cell[0], out var date)) continue;
+            if (!days.TryGetValue(date, out var day))
+                days[date] = day = new DaySignals();
+            ReadCell(cell, day, colors);
+        }
+        return days;
+    }
+
+    private static void ReadPermissions(Dictionary<DateOnly, DaySignals> days,
+        List<VillaHamBloke> blocks, List<string> warnings)
+    {
+        var limits = days.Where(x => x.Value.PermissionOnly || x.Value.Start || x.Value.End ||
+                (x.Value.AllowIn && x.Value.AllowOut))
+            .OrderBy(x => x.Key).ToArray();
+
+        var candidates = new List<string>();
+        for (var i = 1; i < limits.Length; i++)
+        {
+            var (from, left) = limits[i - 1];
+            var (to, right) = limits[i];
+            if (!left.PermissionOnly || !right.PermissionOnly || !left.AllowOut || !right.AllowIn)
+                continue;
+
+            // "Çıkış yapılabilir" ile "giriş yapılabilir" arasındaki her ara
+            // gece ayrıca doğrulanmalı. Tek gecelik boş aralık kanıt sayılmaz.
+            var distance = to.DayNumber - from.DayNumber;
+            if (distance > 1096) continue;
+            var proven = distance > 1 && !left.Available;
+            var available = left.Available;
+            for (var offset = 1; offset < distance; offset++)
+            {
+                if (!days.TryGetValue(from.AddDays(offset), out var middle))
+                {
+                    proven = false;
+                    continue;
+                }
+                available |= middle.Available;
+                proven &= middle.ConfirmedNight;
+            }
+
+            if (!proven)
+            {
+                if (!available) candidates.Add($"{from:yyyy-MM-dd} → {to:yyyy-MM-dd}");
+                continue;
+            }
+
+            blocks.Add(new VillaHamBloke
+            {
+                BaslangicTarihi = from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                BitisTarihi = to.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                BitisTuru = "cikis",
+                Kanit = $"{from:yyyy-MM-dd} çıkış izni, {to:yyyy-MM-dd} giriş izni. " +
+                    $"Aradaki {distance - 1} gece için doluluk işareti bulundu."
+            });
+        }
+
+        if (candidates.Count > 0)
+            warnings.Add($"{ReviewPrefix}{candidates.Count} olası tarih aralığının ara geceleri doğrulanamadı. " +
+                "Yalnızca izin işaretlerinden bloke oluşturulmadı. Kontrol edin → " +
+                string.Join(", ", candidates.Take(8)));
     }
 
     private static bool IsOccupiedApiRecord(string proof, DateOnly start, DateOnly end)
@@ -414,78 +658,66 @@ internal static class VillaDonemVeri
     internal static (List<VillaHamBloke> Blocks, List<VillaHamTakvimIsareti> Markers)
         ValidateCalendar(IEnumerable<VillaHamBloke> raw,
             IEnumerable<VillaHamTakvimIsareti> markers, string calendar, string network,
-            List<string> warnings)
+            List<string> warnings, bool debug = false)
     {
         var blocks = new List<VillaHamBloke>();
         var accepted = new List<VillaHamTakvimIsareti>();
-        var lines = calendar.Split('\n').Select(x => x.Split(" | ", StringSplitOptions.None))
-            .Where(x => x.Length == 7 && TryDate(x[0], out _))
-            .GroupBy(x => x[0]).ToDictionary(x => x.Key, x => x.ToList());
-        // Renk tek başına yeterli değil. Ancak görünür lejantta açıkça
-        // Dolu/Rezerve olarak tanımlanan benzersiz renk AI önerisini destekler.
-        var legend = calendar.Split('\n').Where(x => x.StartsWith("LEGEND ITEM | "))
-            .Select(x => x.Split(" | ", StringSplitOptions.None))
-            .Where(x => x.Length == 4).ToList();
-        var occupiedColors = legend.Where(x => Regex.IsMatch(SemanticText(x[1]),
-                @"^(?:dolu|rezerve|booked|reserved|occupied|blocked|kapali)(?: gece| gun| tarih)?$"))
-            .SelectMany(x => Regex.Matches(x[3], @"rgba?\([^)]+\)").Cast<Match>().Select(m => m.Value))
-            .Where(color => color != "rgba(0, 0, 0, 0)" && color != "rgb(255, 255, 255)" &&
-                color != "rgb(0, 0, 0)" &&
-                !legend.Any(x => !Regex.IsMatch(SemanticText(x[1]),
-                    @"^(?:dolu|rezerve|booked|reserved|occupied|blocked|kapali)(?: gece| gun| tarih)?$") &&
-                    x[3].Contains(color, StringComparison.Ordinal)))
-            .Distinct().ToList();
+        var days = ReadDays(calendar);
         var rejected = 0;
 
-        foreach (var mark in markers)
+        void AddMark(DateOnly date, string kind, string evidence)
         {
-            if (mark == null || mark.Tarih == null ||
-                !lines.TryGetValue(mark.Tarih, out var cells))
-            {
-                rejected++;
-                continue;
-            }
-
-            // Class, attributes and child classes; price/text alone is not evidence.
-            var actual = cells.Select(x => string.Join(" ", x[1], x[3], x[4]))
-                .FirstOrDefault(x => SupportsMarker(x, mark.Durum ?? ""));
-            if (actual == null && mark.Durum == "dolu_gece")
-            {
-                var color = occupiedColors.FirstOrDefault(c =>
-                    cells.Any(x => x[6].Contains(c, StringComparison.Ordinal)));
-                if (color != null) actual = "Görünür doluluk lejantıyla eşleşen hücre rengi: " + color;
-            }
-            if (actual == null)
-            {
-                rejected++;
-                continue;
-            }
-
             accepted.Add(new VillaHamTakvimIsareti
             {
-                Tarih = mark.Tarih,
-                Durum = mark.Durum,
-                Kanit = VillaGuvenliWebService.Clip(actual, 700)
+                Tarih = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                Durum = kind,
+                Kanit = evidence
             });
         }
 
-        // Kaynak tekil doluluk hücrelerini açıkça gösteriyorsa AI bir hücreyi
-        // atlamış olsa bile semantik işaretleri koru. Renk/disabled tek başına değil.
-        foreach (var day in lines)
+        // Sitenin kendi doluGiris/doluCikis yönleri olduğu gibi kalır.
+        foreach (var (date, signal) in days)
         {
-            foreach (var kind in new[] { "giris", "cikis", "dolu_gece" })
+            if (signal.Start) AddMark(date, "giris", "Hücrede rezervasyon başlangıcı");
+            if (signal.End) AddMark(date, "cikis", "Hücrede rezervasyon bitişi");
+            if (signal.ConfirmedNight)
+                AddMark(date, "dolu_gece", signal.Full
+                    ? "Hücrede açık doluluk işareti"
+                    : "Takvimde dolu olarak açıklanan tekil arka plan rengi");
+        }
+
+        foreach (var mark in markers)
+        {
+            if (mark == null || !TryDate(mark.Tarih, out var date) ||
+                !days.TryGetValue(date, out var day))
             {
-                if (accepted.Any(x => x.Tarih == day.Key && x.Durum == kind)) continue;
-                var actual = day.Value.Select(x => string.Join(" ", x[1], x[3], x[4]))
-                    .FirstOrDefault(x => SupportsMarker(x, kind));
-                if (actual == null) continue;
-                accepted.Add(new VillaHamTakvimIsareti
-                {
-                    Tarih = day.Key,
-                    Durum = kind,
-                    Kanit = VillaGuvenliWebService.Clip(actual, 700)
-                });
+                rejected++;
+                continue;
             }
+
+            // AI yalnız ham yorum yapar. Aynı tarihteki kanıtla eşleşmeyen
+            // yorumu otomatik olarak rezervasyon sınırına dönüştürme.
+            var supported = mark.Durum switch
+            {
+                "giris" => day.Start,
+                "cikis" => day.End,
+                "giris_izni" => day.AllowIn,
+                "cikis_izni" => day.AllowOut,
+                "dolu_gece" => day.ConfirmedNight,
+                _ => false
+            };
+            if (!supported) rejected++;
+        }
+        ReadPermissions(days, blocks, warnings);
+        if (debug)
+        {
+            var signals = days.Values;
+            warnings.Add($"DEBUG V10 TAKVİM: gün={days.Count}, " +
+                $"rezervasyon girişi={signals.Count(x => x.Start)}, çıkışı={signals.Count(x => x.End)}, " +
+                $"giriş izni={signals.Count(x => x.AllowIn)}, çıkış izni={signals.Count(x => x.AllowOut)}, " +
+                $"dolu gece={signals.Count(x => x.ConfirmedNight)}, " +
+                $"lejantla doğrulanan gece={signals.Count(x => x.ConfirmedNight && !x.Full)}, " +
+                $"izinlerden doğrulanan aralık={blocks.Count}.");
         }
 
         // API verisi yalnız JSON ağ bağlamından gelir. Aynı kaynakta iki
@@ -506,11 +738,17 @@ internal static class VillaDonemVeri
                 rejected++;
                 continue;
             }
-            blocks.Add(row);
+            blocks.Add(new VillaHamBloke
+            {
+                BaslangicTarihi = row.BaslangicTarihi,
+                BitisTarihi = row.BitisTarihi,
+                BitisTuru = row.BitisTuru,
+                Kanit = "Aynı API kaydında açık doluluk ve iki tarih doğrulandı."
+            });
         }
 
         if (rejected > 0)
-            warnings.Add($"V9: {rejected} takvim önerisi bağımsız doluluk kanıtı bulunmadığı için atlandı; fiyat dönemleri bloke yapılmadı.");
+            warnings.Add($"V10: {rejected} takvim önerisi bağımsız doluluk kanıtı bulunmadığı için atlandı; fiyat dönemleri bloke yapılmadı.");
         return (blocks, accepted);
     }
 
@@ -597,14 +835,14 @@ internal static class VillaDonemVeri
             });
         }
         if (rejected > 0)
-            warnings.Add($"V9: {rejected} belirsiz/çelişkili veya eşleşmeyen takvim işareti/aralığı atlandı.");
+            warnings.Add($"V10: {rejected} belirsiz/çelişkili veya eşleşmeyen takvim işareti/aralığı atlandı.");
         var result = MergeBlocks(rows.Where(x => x.BitisTarihi > today)
             .Select(x => new VillaBlokeDonemi
             {
                 BaslangicTarihi = x.BaslangicTarihi < today ? today : x.BaslangicTarihi,
                 BitisTarihi = x.BitisTarihi, Kanit = x.Kanit
             }));
-        if (result.Count > 200) warnings.Add("V9: Bloke önizlemesi 200 dönem ile sınırlı.");
+        if (result.Count > 200) warnings.Add("V10: Bloke önizlemesi 200 dönem ile sınırlı.");
         return result.Take(200).ToList();
     }
 

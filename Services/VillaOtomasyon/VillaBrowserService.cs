@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Playwright;
+using Microsoft.Extensions.Logging;
 
 namespace api_kiralama.Services.VillaOtomasyon;
 
@@ -15,13 +16,25 @@ public class VillaBrowserService
     private readonly VillaGuvenliWebService _web;
     private readonly HttpClient _http;
 
+    private readonly ILogger<VillaBrowserService>? _logger;
+
+    private void LogBrowserFailure(string step, Exception error)
+    {
+        // Hata mesajları URL ve sorgu parametresi içerebilir.
+        _logger?.LogWarning(
+            "Villa V10 | Tarayıcı | {Step} | {Type} | {Stack}",
+            step, error.GetType().Name, error.StackTrace);
+    }
+
     public VillaBrowserService(
         IConfiguration configuration,
         VillaGuvenliWebService web,
-        IHttpClientFactory factory)
+        IHttpClientFactory factory,
+        ILogger<VillaBrowserService>? logger = null)
     {
         _configuration = configuration;
         _web = web;
+        _logger = logger;
         _http = factory.CreateClient("VillaWeb");
     }
 
@@ -44,10 +57,11 @@ public class VillaBrowserService
             return await ReadCoreAsync(url, info, calendar, ct, prices);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested &&
-               (ex is PlaywrightException or OperationCanceledException or
+               (ex is PlaywrightException or System.TimeoutException or OperationCanceledException or
                 HttpRequestException or InvalidOperationException or IOException))
         {
-            warnings.Add("Playwright dinamik analiz tamamlanamadı; ilk analiz korundu. Chromium kurulumu, sandbox ve süre sınırını kontrol edin.");
+            LogBrowserFailure("tarayıcı oturumu", ex);
+            warnings.Add("V10: Dinamik analiz tamamlanamadı. Statik kaynakla devam edildi.");
             return ("", "", "", "", "", warnings);
         }
         finally
@@ -324,10 +338,15 @@ public class VillaBrowserService
                     Capture("CALENDAR", label, snapshot);
                 }
             }
-            catch (PlaywrightException) { }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+            catch (Exception ex) when (!ct.IsCancellationRequested &&
+                ex is PlaywrightException or System.TimeoutException)
+            {
+                LogBrowserFailure("görüntü / " + label, ex);
+                warnings.Add("V10: Bazı sayfa görüntüleri alınamadı. Önceki veriler korundu.");
+            }
         }
 
+        var stage = "sayfa açılışı";
         try
         {
             await page.GotoAsync(origin.AbsoluteUri, new()
@@ -336,6 +355,7 @@ public class VillaBrowserService
                 Timeout = Math.Min(seconds * 1000, 25_000)
             }).WaitAsync(token);
 
+            stage = "ilk yükleme";
             // NetworkIdle'a sonsuza kadar bağlı kalma. İlan, API ve lazy load için bekle.
             await Task.Delay(2000, token);
             for (var i = 0; i < 5; i++)
@@ -349,6 +369,7 @@ public class VillaBrowserService
             await Task.Delay(1200, token);
             await Snapshot("initial");
 
+            stage = "fiyat kartları";
             // Sadece fiyat bölümüne ait, etiketinden anlaşılan genişletme
             // düğmesi. Rezervasyon formu, bağlantı veya genel submit tıklanmaz.
             for (var i = 0; prices && i < 3 && watch.Elapsed.TotalSeconds < seconds - 20; i++)
@@ -385,6 +406,7 @@ public class VillaBrowserService
 
             if (calendar)
             {
+                stage = "takvim açılışı";
                 // Lazy / collapsed calendars: only safe expand controls, never booking or submit.
                 for (var attempt = 0; attempt < 2 && watch.Elapsed.TotalSeconds < seconds - 12; attempt++)
                 {
@@ -406,32 +428,48 @@ public class VillaBrowserService
 
                 for (var month = 1; month < months && watch.Elapsed.TotalSeconds < seconds - 6; month++)
                 {
+                    stage = $"takvim ilerletme / adım {month}";
                     var next = page.Locator(selector).First;
                     try
                     {
-                        if (await next.CountAsync() > 0 && await next.IsEnabledAsync())
-                            await next.ClickAsync(new() { Timeout = 1600 });
+                        if (await next.CountAsync().WaitAsync(token) > 0 &&
+                            await next.IsEnabledAsync(new() { Timeout = 5000 }).WaitAsync(token))
+                        {
+                            // Tıklama gerçekleşmiş olabilir. Aynı ayı tekrar ilerletme.
+                            await next.ClickAsync(new() { Timeout = 5000 }).WaitAsync(token);
+                        }
                         else if (!await page.EvaluateAsync<bool>(AdvanceCalendarSection).WaitAsync(token))
                             break;
                         await Task.Delay(750, token);
                         await Snapshot("calendar month " + month);
                     }
-                    catch (PlaywrightException) { break; }
+                    catch (Exception ex) when (!ct.IsCancellationRequested &&
+                        ex is System.TimeoutException or PlaywrightException)
+                    {
+                        LogBrowserFailure(stage, ex);
+                        var reason = ex is System.TimeoutException
+                            ? "bekleme süresi doldu"
+                            : "ay değiştirilemedi";
+                        warnings.Add($"V10: Takvimde {month}. adımda {reason}. " +
+                            "Okunan aylar korundu. Sonraki aylar eksik olabilir.");
+                        break;
+                    }
                 }
             }
 
+            stage = "son görüntü";
             for (var i = 0; i < 8 && Volatile.Read(ref active) > 0; i++)
                 await Task.Delay(250, token);
             await Snapshot("final");
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested &&
+            ex is System.TimeoutException or OperationCanceledException or PlaywrightException)
         {
-            warnings.Add("Tarayıcı süre sınırına ulaştı; toplanmış veriler analiz ediliyor.");
+            LogBrowserFailure(stage, ex);
+            warnings.Add($"V10: Tarayıcı {stage} aşamasında durdu. Toplanan verilerle devam edildi.");
         }
-        catch (PlaywrightException)
-        {
-            warnings.Add("Bazı dinamik sayfa işlemleri tamamlanamadı; toplanmış veriler analiz ediliyor.");
-        }
+
+        ct.ThrowIfCancellationRequested();
 
         // Ayrı kategorilere pay ayır: bir büyük JS dosyası JSON verilerini silmesin.
         var records = data.ToArray();
@@ -477,7 +515,7 @@ public class VillaBrowserService
             warnings.Add("Bazı büyük ağ kaynakları model bağlam bütçesine göre kısaltıldı.");
         if (Interlocked.Read(ref totalBytes) >= maxBytes)
             warnings.Add("Tarayıcı toplam byte bütçesi doldu; kısmi kaynaklar kullanıldı.");
-        warnings.Add($"V9: {allowed} HTTP GET denemesi, {records.Length} benzersiz metin kaynağı toplandı. Veri çıkarımı önizlemedir.");
+        warnings.Add($"V10: {allowed} HTTP GET denemesi, {records.Length} benzersiz metin kaynağı toplandı. Veri çıkarımı önizlemedir.");
         if (debug)
         {
             warnings.Add($"DEBUG: ağ={records.Count(x => x.Kind == "NETWORK")}, script={records.Count(x => x.Kind == "SCRIPT")}, DOM={records.Count(x => x.Kind == "DOM")}, takvim={records.Count(x => x.Kind == "CALENDAR")}, atlanan={skipped}, byte={totalBytes}.");
@@ -495,8 +533,9 @@ public class VillaBrowserService
             priceParts.Add("PRICE ROWS\n" + string.Join("\n--- PRICE ROW ---\n", focused));
         priceParts.AddRange(priceSnapshots.Where(x => !x.StartsWith("PRICE ROWS\n", StringComparison.Ordinal)).Distinct());
         var priceText = string.Join("\n\n--- PRICE SNAPSHOT ---\n", priceParts);
-        warnings.Add($"V9: {focused.Count} benzersiz dönem kartı metni ayrıldı.");
-        var calendarBudget = Math.Clamp(_configuration.GetValue("VillaOtomasyon:Source:CalendarChars", 220_000), 60_000, 600_000);
+        warnings.Add($"V10: {focused.Count} benzersiz dönem kartı metni ayrıldı.");
+        var calendarBudget = Math.Clamp(
+            _configuration.GetValue("VillaOtomasyon:Source:CalendarChars", 600_000), 60_000, 600_000);
         var calendarText = new StringBuilder();
         // Aynı gün ve aynı kanıt ay geçişlerinde tekrarlanır. Ay görüntüsünü
         // blok halinde kesmek yerine tekrarları kaldırıp tarih sırasına koy.
@@ -512,13 +551,13 @@ public class VillaBrowserService
         var included = 0;
         foreach (var line in dateLines)
         {
-            if (calendarText.Length + line.Length + 1 > calendarBudget) break;
+            if (calendarText.Length + line.Length + 1 > calendarBudget) continue;
             calendarText.AppendLine(line);
             included++;
         }
         if (included < dateLines.Count)
-            warnings.Add($"V9: tarihli takvim bağlamı doldu; {dateLines.Count - included} hücre kanıtı atlandı.");
-        warnings.Add($"V9: {included}/{dateLines.Count} benzersiz tarihli takvim satırı modele hazırlanmış durumda.");
+            warnings.Add($"V10: tarihli takvim bağlamı doldu; {dateLines.Count - included} hücre kanıtı atlandı.");
+        warnings.Add($"V10: {included}/{dateLines.Count} benzersiz takvim satırı yerel incelemeye alındı.");
 
         if (debug)
             foreach (var record in records.Where(x => x.Kind == "NETWORK").Take(25))
@@ -544,8 +583,8 @@ public class VillaBrowserService
         AddGroup(calendarNetwork, records, jsonIndices,
             Math.Clamp(_configuration.GetValue("VillaOtomasyon:Source:NetworkChars", 180_000), 30_000, 600_000),
             calendarUsed);
-        warnings.Add($"V9: {jsonIndices.Length} takvimle ilişkili JSON ağ kaynağı ayrıldı.");
-        warnings.Add($"V9: {datedCalendar.Count} ayrı tarihli takvim görüntüsü, {priceSnapshots.Count} fiyat metni görüntüsü.");
+        warnings.Add($"V10: {jsonIndices.Length} takvimle ilişkili JSON ağ kaynağı ayrıldı.");
+        warnings.Add($"V10: {datedCalendar.Count} ayrı tarihli takvim görüntüsü, {priceSnapshots.Count} fiyat metni görüntüsü.");
         return (result.ToString(), priceText, calendarText.ToString(), network.ToString(), calendarNetwork.ToString(), warnings);
     }
 
@@ -612,7 +651,7 @@ public class VillaBrowserService
             const parts = [];
             while (w.nextNode()) {
               const n = w.currentNode;
-              if (n.parentElement?.closest('script,style,noscript,template,svg')) continue;
+              if (n.parentElement?.closest('script,style,noscript,template,svg,del,s,strike')) continue;
               const t=(n.nodeValue||'').trim();
               if(t) parts.push(t);
             }
@@ -627,7 +666,7 @@ public class VillaBrowserService
             const n=w.currentNode, t=n.nodeValue||'';
             if(!/[0-9]|₺|TRY|TL|gecelik|haftalık|nightly|weekly/i.test(t)) continue;
             let el=n.parentElement;
-            if(!el || el.closest('script,style,noscript,template,svg,form')) continue;
+            if(!el || el.closest('script,style,noscript,template,svg,form,del,s,strike')) continue;
             for(let i=0;el && i<7;i++,el=el.parentElement) {
               if(el===document.body || el===document.documentElement) break;
               if((el.textContent||'').length>5000) break;
@@ -868,11 +907,13 @@ public class VillaBrowserService
                 iso=date(my[0],my[1],day[1]);
               if(!iso)continue;
               const attributes=[...el.attributes].filter(a=>a.name==='title'||a.name==='aria-label'||a.name==='aria-disabled'||a.name.startsWith('data-'))
-                .map(a=>a.name+'='+a.value.slice(0,100)).join(';');
-              const children=[...el.querySelectorAll('[class],[title],[aria-label]')]
+                .map(a=>a.name+'='+a.value.slice(0,140)).join(';');
+              const children=[...el.querySelectorAll('[class],[title],[aria-label],[data-tooltip],[data-tooltip-content],[data-original-title],[data-status],[data-state],[data-booked],[data-occupied]')]
                 .filter(x=>x.getClientRects().length && getComputedStyle(x).visibility!=='hidden' &&
                   getComputedStyle(x).opacity!=='0').slice(0,24)
-                .map(x=>[typeof x.className==='string'?x.className:'',x.getAttribute('title')||'',x.getAttribute('aria-label')||''].filter(Boolean).join(':'))
+                .map(x=>[...['title','aria-label','data-tooltip','data-tooltip-content','data-original-title','data-status','data-state','data-booked','data-occupied']
+                  .map(k=>x.getAttribute(k)?k+'='+x.getAttribute(k).slice(0,120):''),
+                  typeof x.className==='string'?x.className:''].filter(Boolean).join(';'))
                 .filter(Boolean).join(';').slice(0,700);
               const style=getComputedStyle(el);
               const marks=[...el.querySelectorAll('span,div')].filter(x=>x.getClientRects().length &&
@@ -882,17 +923,23 @@ public class VillaBrowserService
               }).filter(Boolean).join(';').slice(0,700);
               const row=[iso,cls,el.disabled?'disabled':'',attributes,
                   children,(el.innerText||'').trim().replace(/\s+/g,' ').slice(0,90),
-                  'bg='+style.backgroundColor+'; image='+style.backgroundImage.slice(0,120)+'; children='+marks].join(' | ');
+                  'bg='+style.backgroundColor+'; image='+style.backgroundImage.slice(0,120)+'; children='+marks]
+                  .map(part=>part.replace(/[|\r\n]+/g,' ').replace(/\s+/g,' ').trim()).join(' | ');
               if(!uniq.has(row)){uniq.add(row);results.push(row);}
             }
           }
-          for(const el of document.querySelectorAll('span,small,li,label')){
-            const t=(el.innerText||'').trim();
+          for(const el of document.querySelectorAll('span,small,li,label,div')){
+            if(el.children.length>4 || (el.textContent||'').length>90 ||
+               !el.getClientRects().length || el.closest('button,td,[role="gridcell"],[data-date]') ||
+               getComputedStyle(el).visibility==='hidden' || getComputedStyle(el).opacity==='0')continue;
+            const t=(el.innerText||'').replace(/[|\r\n]+/g,' ').trim();
             if(t.length>0&&t.length<55&&/^(dolu|kapalı|kapali|müsait|musait|rezerve|boş|giriş|çıkış|check.?in|check.?out|booked|available|unavailable|reserved|occupied|blocked)/i.test(t)){
               const parent=el.parentElement;
-              const swatches=[el,...(parent && (parent.innerText||'').trim()===t ?
+              const swatches=[el,...el.querySelectorAll('span,i,div,svg'),...(parent && (parent.innerText||'').trim()===t ?
                 [...parent.querySelectorAll('span,i,div,svg')].slice(0,8):[])];
-              const colors=[...new Set(swatches.filter(x=>x.getClientRects().length)
+              const colors=[...new Set(swatches.slice(0,16).filter(x=>x.getClientRects().length &&
+                getComputedStyle(x).visibility!=='hidden' && getComputedStyle(x).opacity!=='0' &&
+                getComputedStyle(x).backgroundImage==='none')
                 .map(x=>getComputedStyle(x).backgroundColor))].join(';');
               legend.push('LEGEND ITEM | '+t+' | '+String(el.className||'')+' | '+colors);
             }
