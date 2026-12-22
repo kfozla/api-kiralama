@@ -16,14 +16,16 @@ public class VillaAiAnalizService
     private readonly IConfiguration _configuration;
     private readonly VillaGuvenliWebService _web;
     private readonly HttpClient _http;
+    private readonly VillaBrowserService _browser;
 
     public VillaAiAnalizService(
         AppDbContext context, IConfiguration configuration,
-        VillaGuvenliWebService web, IHttpClientFactory factory)
+        VillaGuvenliWebService web, IHttpClientFactory factory, VillaBrowserService browser)
     {
         _context = context;
         _configuration = configuration;
         _web = web;
+        _browser = browser;
         _http = factory.CreateClient("VillaOpenAI");
     }
 
@@ -49,11 +51,23 @@ public class VillaAiAnalizService
         bolgeOneriId: yalnızca bolgeler kataloğundaki gerçek, en özgül ve ilandaki konumla
         uyumlu ID. Parent ID ve tam hiyerarşiyi incele; aynı adlı farklı bölgelerden tahmin
         yapma. Alt bölge katalogda yoksa üst bölgeyi onun yerine seçme; null bırak.
+        Önemli: DB kataloğundaki HER özelliğin karşılığını tüm ilan metninde ara.
+        Deniz Manzaralı özelliği açıklamadaki Deniz manzarası/deniz manzaralı ile;
+        Jakuzili özelliği Jakuzi ile eş anlamlıdır. Bunları kaynak özellik listesiyle sınırlama.
+        katalogOzellikEslesmeleri: doğrulanabilen DB özellik ID'si, kaynakOzellik (özelliğin
+        kaynakta geçtiği kısa isim) ve kanit (ilan metninden aynen alınmış ifade).
+        Örneğin açıklamada deniz manzarası varsa onu da bilgiler.ozellikler listesine ekle.
+        DB katalog metni tek başına kanıt değildir, olumsuz ifadeleri ve başka villaları kullanma.
         ozellikEslesmeleri: ilandaki her özellik için kaynakOzellik (bilgiler.ozellikler
         listesindeki aynı isim) ve ozellikId (katalogdaki anlamca eşdeğer ID veya null).
         Örn. Wi-Fi=kablosuz internet, barbekü=mangal, televizyon=TV. Benzer ama farklı
         anlamları eşleme (özel/ortak, ısıtmalı/ısıtmasız, kapalı/açık). Katalogda yoksa
         null. Sadece ilan tarafından doğrulanan özellikleri çıkar, katalogdan özellik uydurma.
+        hasarDepozitosuKaniti: kaynakta hasar depozitosu ve tutarı aynı ifadede bulunmalı.
+        Türkçe tutarlarda 15.000 TL = 15000; 15.000,50 TL = 15000.50.
+        Yalnızca açıkça TRY/TL/₺ para birimi olan depozitoyu al, döviz ise null.
+        belgeNoKaniti: turizm izin belgesi numarasını etiketiyle birlikte aynen al.
+        Belge numarasını, başındaki sıfırları ve tireleri kesmeden koru.
         Koordinatlar ancak bu villanın açıkça tanımlı işaretçi/pin veya GeoCoordinates verisinden.
         Haritanın merkezi, ilçe merkezi, başka villalar veya varsayılan konum kullanılamaz.
         Yandex pt parametresi longitude,latitude; ymaps.Placemark dizisi normalde
@@ -84,6 +98,8 @@ public class VillaAiAnalizService
           },
           "bolgeOneriId":null,
           "ozellikEslesmeleri":[{"kaynakOzellik":"...","ozellikId":null}],
+          "katalogOzellikEslesmeleri":[{"ozellikId":1,"kaynakOzellik":"...","kanit":"..."}],
+          "hasarDepozitosuKaniti":null,"belgeNoKaniti":null,
           "minKonaklamaKaniti":null,"temizlikKaniti":null,"koordinatKaniti":null,
           "fiyatlar": [{"baslangicTarihi":"YYYY-MM-DD","bitisTarihi":"YYYY-MM-DD",
                        "gecelikFiyat":0,"paraBirimi":"TRY","kanit":"..."}],
@@ -156,6 +172,14 @@ public class VillaAiAnalizService
                 ["kaynakOzellik"] = new { type = "string" },
                 ["ozellikId"] = NullableField("integer")
             })),
+            ["katalogOzellikEslesmeleri"] = ArrayOf(ObjectOf(new()
+            {
+                ["ozellikId"] = new { type = "integer" },
+                ["kaynakOzellik"] = new { type = "string" },
+                ["kanit"] = new { type = "string" }
+            })),
+            ["hasarDepozitosuKaniti"] = NullableField("string"),
+            ["belgeNoKaniti"] = NullableField("string"),
             ["minKonaklamaKaniti"] = NullableField("string"),
             ["temizlikKaniti"] = NullableField("string"),
             ["koordinatKaniti"] = NullableField("string"),
@@ -175,6 +199,14 @@ public class VillaAiAnalizService
         public int? OzellikId { get; set; }
     }
 
+    private sealed class AiKatalogEslesme
+    {
+        public AiKatalogEslesme() { }
+        public int OzellikId { get; set; }
+        public string KaynakOzellik { get; set; } = "";
+        public string Kanit { get; set; } = "";
+    }
+
     // AI'ın iç response modeli ayrı; mevcut public DTO ve Drive kodu değişmez.
     private sealed class AiCikti
     {
@@ -182,6 +214,9 @@ public class VillaAiAnalizService
         public VillaWebBilgileri Bilgiler { get; set; } = new();
         public int? BolgeOneriId { get; set; }
         public List<AiEslesme> OzellikEslesmeleri { get; set; } = new();
+        public List<AiKatalogEslesme> KatalogOzellikEslesmeleri { get; set; } = new();
+        public string? HasarDepozitosuKaniti { get; set; }
+        public string? BelgeNoKaniti { get; set; }
         public string? MinKonaklamaKaniti { get; set; }
         public string? TemizlikKaniti { get; set; }
         public string? KoordinatKaniti { get; set; }
@@ -255,7 +290,7 @@ public class VillaAiAnalizService
         var rule = Regex.IsMatch(text, @"\b(minimum|minimum stay|min stay|en az|asgari)\b");
         var shortFee = Regex.IsMatch(text, @"\b(ucret|ucreti|temizlik|fee|surcharge|ek bedel)\b");
         return rule && !shortFee &&
-            Regex.IsMatch(text, $@"\b{nights.Value}\b");
+            Regex.IsMatch(text, $@"\b{nights.Value}\s*(gece|gun|night|nights|day|days)\b");
     }
 
     // Sık kullanılan ilan cümlesinde AI yanlış yorumlasa bile ücret/sınırı düzelt.
@@ -333,13 +368,80 @@ public class VillaAiAnalizService
         if (!request.BilgileriCek && !request.FiyatlariCek && !request.TakvimiCek)
             throw new ArgumentException("En az bir analiz türü seçin.");
 
+        var page = await _web.ReadAsync(request.Url, ct,
+            request.BilgileriCek, request.TakvimiCek);
+        var catalog = await LoadCatalogAsync(request.BilgileriCek, ct);
+
+        var result = await AnalyzePassAsync(request, page, catalog, ct);
+
+        // Eşleşmeyen DB özelliği tek başına tarayıcı açma sebebi değildir.
+        var needInfo = request.BilgileriCek &&
+            (!result.Bilgiler.Latitude.HasValue || !result.Bilgiler.Longitude.HasValue ||
+             string.IsNullOrWhiteSpace(result.Bilgiler.EmlakAdi) ||
+             !result.Bilgiler.Kapasite.HasValue ||
+             string.IsNullOrWhiteSpace(result.Bilgiler.BolgeAdi) ||
+             !result.Bilgiler.HasarDepozitosu.HasValue ||
+             string.IsNullOrWhiteSpace(result.Bilgiler.BelgeNo));
+
+        var needPrices = request.FiyatlariCek && result.Fiyatlar.Count == 0;
+        var needCalendar = request.TakvimiCek && result.Blokeler.Count == 0;
+
+        if (!needInfo && !needPrices && !needCalendar)
+            return result;
+
+        // İkinci analiz isteği sadece eksik bölümler için yapılır.
+        if (!_browser.Enabled)
+        {
+            result.Uyarilar.Add("Dinamik analiz kapalı; eksik alanlar için Playwright etkinleştirilebilir.");
+            return result;
+        }
+
+        try
+        {
+            var dynamicPage = await _browser.ReadAsync(page.Url, needInfo, needCalendar, ct);
+            result.Uyarilar.AddRange(dynamicPage.Warnings);
+
+            if (string.IsNullOrWhiteSpace(dynamicPage.Text))
+                return result;
+
+            var fallbackRequest = new VillaWebAnalizRequest
+            {
+                Url = page.Url,
+                BilgileriCek = needInfo,
+                FiyatlariCek = needPrices,
+                TakvimiCek = needCalendar
+            };
+
+            // İlk kanıtlar ve yeni dinamik kanıtlar ayrı bölümler halinde verilir.
+            var combined = (page.Url,
+                page.Text[..Math.Min(page.Text.Length, 90_000)] +
+                "\nDYNAMIC DOM AND PUBLIC JSON:\n" + dynamicPage.Text,
+                page.Truncated, new List<string>());
+
+            var fallback = await AnalyzePassAsync(fallbackRequest, combined, catalog, ct);
+            MergeMissing(result, fallback, fallbackRequest);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested &&
+            (ex is HttpRequestException or InvalidOperationException or
+                JsonException or ArgumentException or OperationCanceledException))
+        {
+            result.Uyarilar.Add("İkinci AI analizi tamamlanamadı; doğrulanmış ilk sonuç korundu.");
+        }
+
+        return result;
+    }
+
+    private async Task<VillaWebAnalizResponse> AnalyzePassAsync(
+        VillaWebAnalizRequest request,
+        (string Url, string Text, bool Truncated, List<string> Warnings) page,
+        (List<BolgeKatalog> Bolgeler, List<OzellikKatalog> Ozellikler) catalog,
+        CancellationToken ct)
+    {
         var key = _configuration["VillaOtomasyon:OpenAI:ApiKey"];
         var model = _configuration["VillaOtomasyon:OpenAI:Model"];
+
         if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(model))
             throw new InvalidOperationException("OpenAI API anahtarı/model ayarı eksik.");
-
-        var page = await _web.ReadAsync(request.Url, ct, request.BilgileriCek, request.TakvimiCek);
-        var catalog = await LoadCatalogAsync(request.BilgileriCek, ct);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(100));
@@ -461,6 +563,175 @@ public class VillaAiAnalizService
         return result;
     }
 
+    private static void MergeMissing(
+        VillaWebAnalizResponse first, VillaWebAnalizResponse next,
+        VillaWebAnalizRequest request)
+    {
+        if (request.BilgileriCek)
+        {
+            var a = first.Bilgiler;
+            var b = next.Bilgiler;
+
+            a.EmlakAdi ??= b.EmlakAdi;
+            a.EmlakTipi ??= b.EmlakTipi;
+            a.BolgeAdi ??= b.BolgeAdi;
+            a.Aciklama ??= b.Aciklama;
+            a.GenelBilgiler ??= b.GenelBilgiler;
+            a.Kapasite ??= b.Kapasite;
+            a.YatakOdasiSayisi ??= b.YatakOdasiSayisi;
+            a.BanyoSayisi ??= b.BanyoSayisi;
+            a.GirisSaati ??= b.GirisSaati;
+            a.CikisSaati ??= b.CikisSaati;
+            a.HasarDepozitosu ??= b.HasarDepozitosu;
+            a.TemizlikUcreti ??= b.TemizlikUcreti;
+            a.MinimumKonaklamaSuresi ??= b.MinimumKonaklamaSuresi;
+            a.MinimumKonaklamaTemizlik ??= b.MinimumKonaklamaTemizlik;
+            a.OtoparkSayisi ??= b.OtoparkSayisi;
+            a.BelgeNo ??= b.BelgeNo;
+
+            if (!a.Latitude.HasValue && !a.Longitude.HasValue &&
+                b.Latitude.HasValue && b.Longitude.HasValue)
+            {
+                a.Latitude = b.Latitude;
+                a.Longitude = b.Longitude;
+            }
+
+            if (a.Havuzlar.Count == 0)
+                a.Havuzlar = b.Havuzlar;
+
+            // Birbirinden farklı bölge adı varsa eski bölgeyi gizlice değiştirme.
+            if (!first.BolgeId.HasValue && next.BolgeId.HasValue &&
+                MatchKey(a.BolgeAdi ?? "") == MatchKey(b.BolgeAdi ?? ""))
+                first.BolgeId = next.BolgeId;
+
+            // İkinci geçiş aynı ilan + ilk metni içerir. Yeni eşleşmeleri de ekle.
+            var firstUnmatched = first.EslesmeyenOzellikler.Select(FeatureKey).ToHashSet();
+            var firstMatchedNames = a.Ozellikler.Select(FeatureKey)
+                .Where(x => !firstUnmatched.Contains(x)).ToHashSet();
+            var secondUnmatched = next.EslesmeyenOzellikler.Select(FeatureKey).ToHashSet();
+            var secondMatchedNames = b.Ozellikler.Select(FeatureKey)
+                .Where(x => !secondUnmatched.Contains(x)).ToHashSet();
+
+            a.Ozellikler = a.Ozellikler.Concat(b.Ozellikler).DistinctBy(MatchKey).ToList();
+            first.OzellikIds = first.OzellikIds.Concat(next.OzellikIds).Distinct().ToList();
+            first.EslesmeyenOzellikler = first.EslesmeyenOzellikler
+                .Where(x => !secondMatchedNames.Contains(FeatureKey(x)))
+                .Concat(next.EslesmeyenOzellikler.Where(x => !firstMatchedNames.Contains(FeatureKey(x))))
+                .DistinctBy(MatchKey).ToList();
+        }
+
+        if (request.FiyatlariCek && first.Fiyatlar.Count == 0)
+            first.Fiyatlar = next.Fiyatlar;
+
+        if (request.TakvimiCek && first.Blokeler.Count == 0)
+            first.Blokeler = next.Blokeler;
+
+        first.Uyarilar.AddRange(next.Uyarilar);
+
+        first.Uyarilar = first.Uyarilar.Where(x =>
+            !(first.Bilgiler.Latitude.HasValue && x.StartsWith("Villaya ait kesin harita")) &&
+            !(first.BolgeId.HasValue && x.StartsWith("Bölge eşleşmedi:")) &&
+            !(first.Fiyatlar.Count > 0 && x.StartsWith("Doğrulanabilir ileri tarihli")) &&
+            !(first.Blokeler.Count > 0 && x.StartsWith("Kesin kapalı tarih bulunamadı")) &&
+            !x.EndsWith("özellik katalogda eşleşmedi.", StringComparison.Ordinal))
+            .Distinct().ToList();
+
+        if (first.EslesmeyenOzellikler.Count > 0)
+            first.Uyarilar.Add($"{first.EslesmeyenOzellikler.Count} özellik katalogda eşleşmedi.");
+
+        first.AnalizUtc = DateTime.UtcNow;
+    }
+
+    // TL/TRY ifadesi olmadan hiçbir parasal tutarı depozito olarak kullanma.
+    // 15.000 = 15000, 15.000,50 = 15000.50; 15.50 = 15.50.
+    private static decimal? ReadSingleLira(string evidence)
+    {
+        const string amount = @"\d{1,3}(?:[.\s]\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?";
+        const string currency = @"(?:₺|\bTL\b|\bTRY\b)";
+        var matches = Regex.Matches(evidence,
+            $@"(?:{currency}\s*(?<sum>{amount})(?![\d.,])|(?<![\d.,])(?<sum>{amount})\s*{currency})",
+            RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(250));
+        var values = new HashSet<decimal>();
+
+        foreach (System.Text.RegularExpressions.Match item in matches)
+        {
+            var raw = Regex.Replace(item.Groups["sum"].Value, @"\s+", "");
+            string invariant;
+
+            if (raw.Contains(','))
+                invariant = raw.Replace(".", "").Replace(',', '.');
+            else if (Regex.IsMatch(raw, @"^\d{1,3}(?:\.\d{3})+$"))
+                invariant = raw.Replace(".", "");
+            else
+                invariant = raw;
+
+            if (decimal.TryParse(invariant, NumberStyles.AllowDecimalPoint,
+                    CultureInfo.InvariantCulture, out var value) &&
+                value is >= 0 and <= 999999999m)
+                values.Add(value);
+        }
+
+        return values.Count == 1 ? values.Single() : null;
+    }
+
+    private static decimal? ReadDeposit(string? evidence, string source)
+    {
+        if (EvidenceExists(evidence, source) &&
+            Regex.IsMatch(MatchKey(evidence!), @"\b(depozito\w*|deposit)\b"))
+        {
+            var direct = ReadSingleLira(evidence!);
+            if (direct.HasValue)
+                return direct;
+        }
+
+        // AI kanıtı yanlışsa yalnızca depozito etiketiyle yan yana duran tutarı ara.
+        var candidates = Regex.Matches(source,
+            @"(?i)(?:hasar\s+)?depozito(?:su)?\s*[:\-]?\s*(?:(?:₺|TL\b|TRY\b)\s*\d[\d., ]{0,20}|\d[\d., ]{0,20}\s*(?:₺|TL\b|TRY\b))",
+            RegexOptions.None, TimeSpan.FromMilliseconds(500));
+        var values = candidates.Cast<System.Text.RegularExpressions.Match>()
+            .Select(x => ReadSingleLira(x.Value)).Where(x => x.HasValue).Distinct().ToList();
+
+        return values.Count == 1 ? values[0] : null;
+    }
+
+    private static string? ReadPermit(string? proposed, string? evidence, string source)
+    {
+        if (string.IsNullOrWhiteSpace(proposed) || !EvidenceExists(evidence, source) ||
+            !Regex.IsMatch(MatchKey(evidence!), @"\b(belge|izin|ruhsat|permit|licen[cs]e)\w*\b"))
+            return null;
+
+        var value = proposed.Trim();
+
+        if (value.Length > 100 || !Regex.IsMatch(value, @"^[A-Za-z0-9][A-Za-z0-9/\-]*$"))
+            return null;
+
+        // Kısmi belge numarası (örneğin 07-45 yerine 07-4512) kabul edilmez.
+        var exact = $@"(?<![\p{{L}}\p{{N}}/\-]){Regex.Escape(value)}(?![\p{{L}}\p{{N}}/\-])";
+        return Regex.IsMatch(evidence!, exact) && Regex.IsMatch(source, exact) ? value : null;
+    }
+
+    private static string FeatureKey(string value)
+    {
+        var key = MatchKey(value);
+
+        return key switch
+        {
+            "jakuzi" or "jakuzili" => "jakuzi",
+            "deniz manzarasi" or "deniz manzarali" => "deniz manzarali",
+            "tv" or "televizyon" => "televizyon",
+            "wifi" or "wi fi" or "kablosuz internet" or "ucretsiz wifi" or "ucretsiz wi fi" => "wifi",
+            "barbeku" or "mangal" => "mangal",
+            "mikrodalga firin" or "microdalga firin" => "mikrodalga firin",
+            _ => key
+        };
+    }
+
+    private static string RegionKey(string value)
+    {
+        return Regex.Replace(MatchKey(value),
+            @"\s+(mahallesi|mahalle|mah|koyu|koy|mevkii|mevki|bolgesi)$", "");
+    }
+
     private static void Match(VillaWebAnalizResponse result, AiCikti ai,
         List<BolgeKatalog> regions, List<OzellikKatalog> features, string source)
     {
@@ -478,6 +749,25 @@ public class VillaAiAnalizService
             info.MinimumKonaklamaTemizlik = null;
             info.TemizlikUcreti = null;
             result.Uyarilar.Add("Temizlik/kısa konaklama ücreti kaynakla doğrulanamadı.");
+        }
+
+        if (EvidenceExists(ai.TemizlikKaniti, source) &&
+            Regex.IsMatch(MatchKey(ai.TemizlikKaniti!),
+                @"\b(temizlik|kisa konaklama|cleaning)\b"))
+        {
+            var amount = ReadSingleLira(ai.TemizlikKaniti!);
+            if (amount.HasValue)
+                info.TemizlikUcreti = amount;
+            else
+            {
+                info.TemizlikUcreti = null;
+                info.MinimumKonaklamaTemizlik = null;
+            }
+        }
+        else
+        {
+            info.TemizlikUcreti = null;
+            info.MinimumKonaklamaTemizlik = null;
         }
 
         var shortStayFee = FindExplicitShortStayFee(source);
@@ -509,10 +799,22 @@ public class VillaAiAnalizService
             info.Longitude = null;
             result.Uyarilar.Add("Villaya ait kesin harita işaretçisi bulunamadı; koordinatları panelden seçin.");
         }
-        if (info.HasarDepozitosu is < 0 or > 999999999) info.HasarDepozitosu = null;
+        var oldDeposit = info.HasarDepozitosu;
+        info.HasarDepozitosu = ReadDeposit(ai.HasarDepozitosuKaniti, source);
+
+        if (oldDeposit.HasValue && !info.HasarDepozitosu.HasValue)
+            result.Uyarilar.Add("Hasar depozitosu doğrulanamadı; boş bırakıldı.");
+
+        if (oldDeposit.HasValue && info.HasarDepozitosu.HasValue &&
+            oldDeposit.Value != info.HasarDepozitosu.Value)
+            result.Uyarilar.Add("Hasar depozitosu kaynak TL tutarından yeniden ayrıştırıldı.");
         if (info.TemizlikUcreti is < 0 or > 999999999) info.TemizlikUcreti = null;
         if (info.OtoparkSayisi is < 0 or > 100) info.OtoparkSayisi = null;
-        if (info.BelgeNo?.Length > 100) info.BelgeNo = null;
+        var oldPermit = info.BelgeNo;
+        info.BelgeNo = ReadPermit(oldPermit, ai.BelgeNoKaniti, source);
+
+        if (!string.IsNullOrWhiteSpace(oldPermit) && info.BelgeNo == null)
+            result.Uyarilar.Add("İzin belge numarası tam olarak doğrulanamadı.");
         if (!TimeOnly.TryParseExact(info.GirisSaati, "HH:mm", out _)) info.GirisSaati = null;
         if (!TimeOnly.TryParseExact(info.CikisSaati, "HH:mm", out _)) info.CikisSaati = null;
 
@@ -529,7 +831,7 @@ public class VillaAiAnalizService
         if (!string.IsNullOrWhiteSpace(info.BolgeAdi))
         {
             var parts = Regex.Split(info.BolgeAdi, @"[/>,|]+")
-                .Select(MatchKey).Where(x => x.Length > 0).ToList();
+                .Select(RegionKey).Where(x => x.Length > 0).ToList();
 
             var key = MatchKey(info.BolgeAdi);
             var exact = regions.Where(x =>
@@ -537,31 +839,44 @@ public class VillaAiAnalizService
 
             if (exact.Count == 1)
                 result.BolgeId = exact[0].Id;
-            else if (parts.Count > 1)
+
+            // Adları ayrı ayrı karşılaştır: Antalya/Kaş/Kalkan/Kalamar gibi.
+            if (!result.BolgeId.HasValue && parts.Count > 0)
             {
-                // Kaynak "Kalkan / Kalamar", DB "Antalya / Kaş / Kalkan / Kalamar" olabilir.
-                var suffix = regions.Where(x =>
-                    MatchKey(x.Yol).EndsWith(" " + key, StringComparison.Ordinal) ||
-                    MatchKey(x.Yol) == key).ToList();
-                if (suffix.Count == 1)
-                    result.BolgeId = suffix[0].Id;
+                var leaf = parts[^1];
+                var byLeaf = regions.Where(x => RegionKey(x.Ad) == leaf).ToList();
+
+                var matching = byLeaf.Where(x =>
+                {
+                    var path = x.Yol.Split('/').Select(RegionKey).ToList();
+                    // Kaynağın verdiği tüm üst bölgeler aynı zincirde, doğru sırada olmalı.
+                    var index = 0;
+                    foreach (var part in path)
+                        if (index < parts.Count && part == parts[index]) index++;
+                    return index == parts.Count;
+                }).ToList();
+
+                if (matching.Count == 1)
+                    result.BolgeId = matching[0].Id;
+                else if (byLeaf.Count == 1 && byLeaf[0].ParentBolgeId == null)
+                {
+                    result.BolgeId = byLeaf[0].Id;
+                    if (parts.Count > 1)
+                        result.Uyarilar.Add("Alt bölge adı tekil eşleşti; DB üst bölge zinciri tanımlı değil, panelden doğrulayın.");
+                }
             }
 
-            if (!result.BolgeId.HasValue && ai.BolgeOneriId.HasValue)
+            // AI önerisi yalnızca aynı leaf adı/kanıt ve uyumlu hiyerarşi varsa.
+            if (!result.BolgeId.HasValue && ai.BolgeOneriId.HasValue && parts.Count > 0)
             {
                 var proposed = regions.FirstOrDefault(x => x.Id == ai.BolgeOneriId.Value);
-                if (proposed != null)
-                {
-                    // Belirtilmiş alt bölge yerine üst bölgeyi seçme.
-                    var parentOnly = parts.Count > 1 &&
-                        parts.Take(parts.Count - 1).Contains(MatchKey(proposed.Ad));
-                    // Aynı isimli bölgelerde kaynakta farklı üst bölge belirtilmediyse tahmin etme.
-                    var sameName = regions.Count(x => MatchKey(x.Ad) == MatchKey(proposed.Ad));
-                    var hierarchyMatches = parts.Count > 1 &&
-                        parts.Take(parts.Count - 1).All(p =>
-                            MatchKey(proposed.Yol).Contains(p, StringComparison.Ordinal));
 
-                    if (!parentOnly && (parts.Count > 1 ? hierarchyMatches : sameName == 1))
+                if (proposed != null && RegionKey(proposed.Ad) == parts[^1])
+                {
+                    var path = proposed.Yol.Split('/').Select(RegionKey).ToHashSet();
+                    var sameName = regions.Count(x => RegionKey(x.Ad) == parts[^1]);
+
+                    if (sameName == 1 && parts.Take(parts.Count - 1).All(path.Contains))
                         result.BolgeId = proposed.Id;
                 }
             }
@@ -570,24 +885,55 @@ public class VillaAiAnalizService
         if (!result.BolgeId.HasValue)
             result.Uyarilar.Add($"Bölge eşleşmedi: {info.BolgeAdi ?? "Kaynakta bölge bulunamadı"}. Panelden seçin.");
 
+        var allNames = (info.Ozellikler ?? new()).Where(x => !string.IsNullOrWhiteSpace(x))
+            .DistinctBy(MatchKey).Take(150).ToList();
         var featureIds = features.Select(x => x.Id).ToHashSet();
 
-        foreach (var name in (info.Ozellikler ?? new())
-                     .Where(x => !string.IsNullOrWhiteSpace(x))
-                     .DistinctBy(MatchKey).Take(150))
+        // DB -> ilan: açıklama dahil kanıtı olan önerileri de değerlendir.
+        var reverse = (ai.KatalogOzellikEslesmeleri ?? new())
+            .Where(x => x != null && featureIds.Contains(x.OzellikId) &&
+                        !string.IsNullOrWhiteSpace(x.KaynakOzellik) &&
+                        EvidenceExists(x.Kanit, source) &&
+                        MatchKey(x.Kanit).Contains(MatchKey(x.KaynakOzellik),
+                            StringComparison.Ordinal))
+            .Take(150).ToList();
+
+        foreach (var suggestion in reverse)
         {
-            var key = MatchKey(name);
-            var exact = features.Where(x => MatchKey(x.Ad) == key).ToList();
+            if (!allNames.Any(x => FeatureKey(x) == FeatureKey(suggestion.KaynakOzellik)) &&
+                allNames.Count < 150)
+                allNames.Add(suggestion.KaynakOzellik);
+        }
+
+        // Deniz manzarası bazen özellik tablosunda değil açıklamada bulunur.
+        // AI'ın villaya özel özetinde de aynı olgu varsa, ham metinde de
+        // olumlu ifade aranır. Genel site menüsü tek başına yeterli değildir.
+        var summary = MatchKey((info.Aciklama ?? "") + " " + (info.GenelBilgiler ?? ""));
+        var sourceKey = MatchKey(source);
+        foreach (var feature in features.Where(x => FeatureKey(x.Ad) == "deniz manzarali"))
+        {
+            var pattern = @"\bdeniz manzara(?:li|si)\b";
+            var negative = @"\bdeniz manzara(?:li|si)\s*(?:degil|yok|bulunmaz|bulunmuyor)\b";
+
+            if (Regex.IsMatch(summary, pattern) && Regex.IsMatch(sourceKey, pattern) &&
+                !Regex.IsMatch(summary, negative) &&
+                !allNames.Any(x => FeatureKey(x) == FeatureKey(feature.Ad)))
+                allNames.Add("Deniz Manzaralı");
+        }
+
+        info.Ozellikler = allNames;
+
+        foreach (var name in allNames)
+        {
+            var key = FeatureKey(name);
+            var exact = features.Where(x => FeatureKey(x.Ad) == key).ToList();
             int? selected = exact.Count == 1 ? exact[0].Id : null;
 
             if (!selected.HasValue)
             {
-                var suggestions = (ai.OzellikEslesmeleri ?? new())
-                    .Where(x => x != null &&
-                        !string.IsNullOrWhiteSpace(x.KaynakOzellik) &&
-                        MatchKey(x.KaynakOzellik) == key &&
-                        x.OzellikId.HasValue && featureIds.Contains(x.OzellikId.Value))
-                    .Select(x => x.OzellikId!.Value).Distinct().ToList();
+                // Semantik eşleşme ancak DB ID ve kaynak kanıtı doğruysa.
+                var suggestions = reverse.Where(x => FeatureKey(x.KaynakOzellik) == key)
+                    .Select(x => x.OzellikId).Distinct().ToList();
 
                 if (suggestions.Count == 1)
                     selected = suggestions[0];
@@ -601,6 +947,12 @@ public class VillaAiAnalizService
             else
                 result.EslesmeyenOzellikler.Add(name);
         }
+
+        if (features.Count == 0)
+            result.Uyarilar.Add("Veritabanında villa özellik kataloğu boş.");
+
+        if (regions.Count == 0)
+            result.Uyarilar.Add("Veritabanında bölge kataloğu boş.");
 
         if (result.EslesmeyenOzellikler.Count > 0)
             result.Uyarilar.Add($"{result.EslesmeyenOzellikler.Count} özellik katalogda eşleşmedi.");

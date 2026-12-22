@@ -16,12 +16,12 @@ public static class VillaOtomasyonRegistration
             }));
 
         services.AddHttpClient("VillaWeb", client =>
-            client.Timeout = TimeSpan.FromSeconds(40))
+                client.Timeout = TimeSpan.FromSeconds(40))
             .ConfigurePrimaryHttpMessageHandler(VillaGuvenliWebService.CreateHandler)
             .RemoveAllLoggers();
 
         services.AddHttpClient("VillaOpenAI", client =>
-            client.Timeout = TimeSpan.FromSeconds(110))
+                client.Timeout = TimeSpan.FromSeconds(110))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
             {
                 AllowAutoRedirect = false,
@@ -29,7 +29,7 @@ public static class VillaOtomasyonRegistration
             }).RemoveAllLoggers();
 
         services.AddHttpClient("VillaDrive", client =>
-            client.Timeout = TimeSpan.FromSeconds(60))
+                client.Timeout = TimeSpan.FromSeconds(60))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
             {
                 AllowAutoRedirect = false,
@@ -37,6 +37,7 @@ public static class VillaOtomasyonRegistration
             }).RemoveAllLoggers();
 
         services.AddScoped<VillaGuvenliWebService>();
+        services.AddScoped<VillaBrowserService>();
         services.AddScoped<VillaAiAnalizService>();
         services.AddScoped<VillaOtomasyonService>();
         services.AddScoped<VillaDriveService>();
