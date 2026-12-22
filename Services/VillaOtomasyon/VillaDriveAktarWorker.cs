@@ -87,8 +87,8 @@ public class VillaDriveAktarWorker : BackgroundService
                 var selected = manifest.Where(x => job.DosyaIds.Contains(x.File.Id)).ToList();
                 if (selected.Count != job.DosyaIds.Count)
                     throw new InvalidOperationException("Bazı seçilen dosyalar artık klasörde yok.");
-                if (selected.Sum(x => x.File.Boyut) > 100L * 1024 * 1024)
-                    throw new ArgumentException("Tek aktarım en fazla 100 MB olabilir.");
+                if (selected.Sum(x => x.File.Boyut) > 500L * 1024 * 1024)
+                    throw new ArgumentException("Tek aktarım en fazla 500 MB olabilir.");
 
                 foreach (var item in selected)
                 {
