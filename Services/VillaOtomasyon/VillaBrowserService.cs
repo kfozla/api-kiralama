@@ -22,7 +22,7 @@ public class VillaBrowserService
     {
         // Hata mesajları URL ve sorgu parametresi içerebilir.
         _logger?.LogWarning(
-            "Villa V10 | Tarayıcı | {Step} | {Type} | {Stack}",
+            "Villa V11 | Tarayıcı | {Step} | {Type} | {Stack}",
             step, error.GetType().Name, error.StackTrace);
     }
 
@@ -61,7 +61,7 @@ public class VillaBrowserService
                 HttpRequestException or InvalidOperationException or IOException))
         {
             LogBrowserFailure("tarayıcı oturumu", ex);
-            warnings.Add("V10: Dinamik analiz tamamlanamadı. Statik kaynakla devam edildi.");
+            warnings.Add("V11: Dinamik analiz tamamlanamadı. Statik kaynakla devam edildi.");
             return ("", "", "", "", "", warnings);
         }
         finally
@@ -342,7 +342,7 @@ public class VillaBrowserService
                 ex is PlaywrightException or System.TimeoutException)
             {
                 LogBrowserFailure("görüntü / " + label, ex);
-                warnings.Add("V10: Bazı sayfa görüntüleri alınamadı. Önceki veriler korundu.");
+                warnings.Add("V11: Bazı sayfa görüntüleri alınamadı. Önceki veriler korundu.");
             }
         }
 
@@ -418,7 +418,7 @@ public class VillaBrowserService
                 var months = Math.Clamp(_configuration.GetValue("VillaOtomasyon:Browser:CalendarMonths", 12), 1, 24);
                 var selector = ".fc .fc-next-button:visible, .ui-datepicker .ui-datepicker-next:visible, " +
                     ".flatpickr-calendar .flatpickr-next-month:visible, .daterangepicker th.next.available:visible, " +
-                    ".rdrNextButton:visible, [class*='calendar' i] button[aria-label='Next month']:visible, " +
+                    ".rdrNextButton:visible:not([type=submit]), [class*='calendar' i] button[aria-label='Next month']:visible, " +
                     "[class*='calendar' i] button[aria-label='Sonraki ay']:visible, " +
                     ".dp__arrow_right:visible, .rdp-button_next:visible, .rdp-nav_button_next:visible, " +
                     "[data-calendar] button[aria-label*='next month' i]:visible, " +
@@ -432,13 +432,26 @@ public class VillaBrowserService
                     var next = page.Locator(selector).First;
                     try
                     {
-                        if (await next.CountAsync().WaitAsync(token) > 0 &&
+                        // React DateRange takviminde yalnız ilgili ay düğmesini
+                        // bir kez tetikle. Ay başlığı değişmeden yeniden tıklama.
+                        var moved = await page.EvaluateAsync<string>(AdvanceDateRangeMonth).WaitAsync(token);
+                        if (moved == "stop") break;
+                        if (moved == "unchanged")
+                        {
+                            await Snapshot("calendar unchanged " + month);
+                            warnings.Add($"V11: Takvimde {month}. adımda ay değişmedi. Okunan günler korundu.");
+                            break;
+                        }
+                        if (moved == "skip" && await next.CountAsync().WaitAsync(token) > 0 &&
                             await next.IsEnabledAsync(new() { Timeout = 5000 }).WaitAsync(token))
                         {
+                            if (await next.EvaluateAsync<bool>(
+                                "b => !!b.form && b.type !== 'button'").WaitAsync(token)) break;
                             // Tıklama gerçekleşmiş olabilir. Aynı ayı tekrar ilerletme.
                             await next.ClickAsync(new() { Timeout = 5000 }).WaitAsync(token);
                         }
-                        else if (!await page.EvaluateAsync<bool>(AdvanceCalendarSection).WaitAsync(token))
+                        else if (moved == "skip" &&
+                            !await page.EvaluateAsync<bool>(AdvanceCalendarSection).WaitAsync(token))
                             break;
                         await Task.Delay(750, token);
                         await Snapshot("calendar month " + month);
@@ -450,7 +463,7 @@ public class VillaBrowserService
                         var reason = ex is System.TimeoutException
                             ? "bekleme süresi doldu"
                             : "ay değiştirilemedi";
-                        warnings.Add($"V10: Takvimde {month}. adımda {reason}. " +
+                        warnings.Add($"V11: Takvimde {month}. adımda {reason}. " +
                             "Okunan aylar korundu. Sonraki aylar eksik olabilir.");
                         break;
                     }
@@ -466,7 +479,7 @@ public class VillaBrowserService
             ex is System.TimeoutException or OperationCanceledException or PlaywrightException)
         {
             LogBrowserFailure(stage, ex);
-            warnings.Add($"V10: Tarayıcı {stage} aşamasında durdu. Toplanan verilerle devam edildi.");
+            warnings.Add($"V11: Tarayıcı {stage} aşamasında durdu. Toplanan verilerle devam edildi.");
         }
 
         ct.ThrowIfCancellationRequested();
@@ -515,7 +528,7 @@ public class VillaBrowserService
             warnings.Add("Bazı büyük ağ kaynakları model bağlam bütçesine göre kısaltıldı.");
         if (Interlocked.Read(ref totalBytes) >= maxBytes)
             warnings.Add("Tarayıcı toplam byte bütçesi doldu; kısmi kaynaklar kullanıldı.");
-        warnings.Add($"V10: {allowed} HTTP GET denemesi, {records.Length} benzersiz metin kaynağı toplandı. Veri çıkarımı önizlemedir.");
+        warnings.Add($"V11: {allowed} HTTP GET denemesi, {records.Length} benzersiz metin kaynağı toplandı. Veri çıkarımı önizlemedir.");
         if (debug)
         {
             warnings.Add($"DEBUG: ağ={records.Count(x => x.Kind == "NETWORK")}, script={records.Count(x => x.Kind == "SCRIPT")}, DOM={records.Count(x => x.Kind == "DOM")}, takvim={records.Count(x => x.Kind == "CALENDAR")}, atlanan={skipped}, byte={totalBytes}.");
@@ -533,7 +546,7 @@ public class VillaBrowserService
             priceParts.Add("PRICE ROWS\n" + string.Join("\n--- PRICE ROW ---\n", focused));
         priceParts.AddRange(priceSnapshots.Where(x => !x.StartsWith("PRICE ROWS\n", StringComparison.Ordinal)).Distinct());
         var priceText = string.Join("\n\n--- PRICE SNAPSHOT ---\n", priceParts);
-        warnings.Add($"V10: {focused.Count} benzersiz dönem kartı metni ayrıldı.");
+        warnings.Add($"V11: {focused.Count} benzersiz dönem kartı metni ayrıldı.");
         var calendarBudget = Math.Clamp(
             _configuration.GetValue("VillaOtomasyon:Source:CalendarChars", 600_000), 60_000, 600_000);
         var calendarText = new StringBuilder();
@@ -556,8 +569,8 @@ public class VillaBrowserService
             included++;
         }
         if (included < dateLines.Count)
-            warnings.Add($"V10: tarihli takvim bağlamı doldu; {dateLines.Count - included} hücre kanıtı atlandı.");
-        warnings.Add($"V10: {included}/{dateLines.Count} benzersiz takvim satırı yerel incelemeye alındı.");
+            warnings.Add($"V11: tarihli takvim bağlamı doldu; {dateLines.Count - included} hücre kanıtı atlandı.");
+        warnings.Add($"V11: {included}/{dateLines.Count} benzersiz takvim satırı yerel incelemeye alındı.");
 
         if (debug)
             foreach (var record in records.Where(x => x.Kind == "NETWORK").Take(25))
@@ -583,8 +596,8 @@ public class VillaBrowserService
         AddGroup(calendarNetwork, records, jsonIndices,
             Math.Clamp(_configuration.GetValue("VillaOtomasyon:Source:NetworkChars", 180_000), 30_000, 600_000),
             calendarUsed);
-        warnings.Add($"V10: {jsonIndices.Length} takvimle ilişkili JSON ağ kaynağı ayrıldı.");
-        warnings.Add($"V10: {datedCalendar.Count} ayrı tarihli takvim görüntüsü, {priceSnapshots.Count} fiyat metni görüntüsü.");
+        warnings.Add($"V11: {jsonIndices.Length} takvimle ilişkili JSON ağ kaynağı ayrıldı.");
+        warnings.Add($"V11: {datedCalendar.Count} ayrı tarihli takvim görüntüsü, {priceSnapshots.Count} fiyat metni görüntüsü.");
         return (result.ToString(), priceText, calendarText.ToString(), network.ToString(), calendarNetwork.ToString(), warnings);
     }
 
@@ -686,7 +699,32 @@ public class VillaBrowserService
             other!==el && other.contains(el) &&
             /haftalık|weekly/i.test(read(other)) && /gecelik|nightly/i.test(read(other)) &&
             !(/haftalık|weekly/i.test(read(el)) && /gecelik|nightly/i.test(read(el)))));
-          const rows=[...new Set(selected.map(read))].filter(x=>x.length<3500);
+          // Gecelik ve kısa kalış tutarı aynı satırdaysa sütun başlığına
+          // göre ayır. Mobil kartlarda tarihten sonraki etiketi kullan.
+          const nightlyRow = el => {
+            const original = read(el);
+            const range = [...original.matchAll(rx)][0]?.[0];
+            if (!range || /haftalık|weekly|çıkış|hariç|checkout|exclusive/i.test(original))
+              return original;
+
+            const tr = el.closest('tr');
+            const table = tr?.closest('table');
+            const header = table?.tHead?.rows?.[0] || table?.rows?.[0];
+            if (tr && header && header !== tr && tr.cells.length === header.cells.length) {
+              const index = [...header.cells].findIndex(cell =>
+                /^(gecelik( fiyat[ıi]?)?|nightly( price)?)$/i.test(read(cell)));
+              if (index >= 0) {
+                const value = read(tr.cells[index]);
+                if (/^(?:₺\s*\d[\d.,]*|\d[\d.,]*\s*(?:TL|TRY))$/i.test(value))
+                  return range + ' Gecelik ' + value;
+              }
+            }
+
+            const tail = original.slice(original.indexOf(range) + range.length);
+            const mobile = tail.match(/^\s*gecelik(?: fiyat[ıi]?)?\s*:?\s*(₺\s*\d[\d.,]*|\d[\d.,]*\s*(?:TL|TRY))\s+(?:(?:min|minimum|en az)\s+)?\d+\s+gece\b/i);
+            return mobile ? range + ' Gecelik ' + mobile[1] : original;
+          };
+          const rows=[...new Set(selected.map(nightlyRow))].filter(x=>x.length<3500);
           return rows.slice(0,300).join('\n--- PRICE ROW ---\n');
         }
         """;
@@ -770,13 +808,44 @@ public class VillaBrowserService
         }
         """;
 
+    private const string AdvanceDateRangeMonth = """
+        async () => {
+          const visible = el => el.getClientRects().length > 0 &&
+            getComputedStyle(el).visibility !== 'hidden';
+          const calendars = [...document.querySelectorAll('.rdrCalendarWrapper')]
+            .filter(root => visible(root) && root.querySelectorAll('.rdrDay').length >= 14);
+          if (calendars.length !== 1) return 'skip';
+
+          const root = calendars[0];
+          const button = root.querySelector('button.rdrNextButton');
+          if (!button || !visible(button) || button.disabled ||
+              button.getAttribute('aria-disabled') === 'true' ||
+              button.getAttribute('type') === 'submit' || button.closest('a') ||
+              (button.form && button.type !== 'button')) return 'stop';
+
+          const heading = () => [...root.querySelectorAll('.rdrMonthName')]
+            .filter(visible).map(el => el.textContent.trim()).filter(Boolean).join('|');
+          const before = heading();
+          if (!before) return 'skip';
+
+          button.click();
+          for (let i = 0; i < 12; i++) {
+            await new Promise(resolve => setTimeout(resolve, 150));
+            const current = heading();
+            if (current && current !== before) return 'moved';
+          }
+          return 'unchanged';
+        }
+        """;
+
     private const string AdvanceCalendarSection = """
         () => {
           const norm=s=>String(s||'').toLocaleLowerCase('tr-TR').replace(/\s+/g,' ').trim();
           const root='[data-calendar],[class*="calendar" i],[class*="takvim" i],[class*="datepicker" i],[class*="availability" i],[class*="rdp" i],[role="grid"]';
           for(const b of document.querySelectorAll('button,[role="button"]')){
             if(!b.getClientRects().length || b.disabled || b.getAttribute('aria-disabled')==='true' ||
-               b.getAttribute('type')==='submit' || b.closest('a'))continue;
+               b.getAttribute('type')==='submit' || b.closest('a') ||
+               (b.form && b.type!=='button'))continue;
             const container=b.closest(root);
             if(!container)continue;
             // A real day grid must accompany a generic arrow; not a price carousel.
