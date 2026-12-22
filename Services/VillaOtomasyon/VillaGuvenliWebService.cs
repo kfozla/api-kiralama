@@ -20,21 +20,23 @@ public class VillaGuvenliWebService
         _http = factory.CreateClient("VillaWeb");
     }
 
-    public Uri ValidateUrl(string url)
+    public Uri ValidateUrl(string url) => ValidatePublicUrl(url);
+
+    internal static Uri ValidatePublicUrl(string url)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
-            url.Length > 2048 || uri.Scheme != "https" ||
+            url.Length > 8192 || uri.Scheme is not ("http" or "https") ||
             !uri.IsDefaultPort || uri.UserInfo.Length != 0 ||
-            uri.Fragment.Length != 0 || uri.HostNameType != UriHostNameType.Dns)
-            throw new ArgumentException("Standart HTTPS villa sayfası linki giriniz.");
+            uri.HostNameType != UriHostNameType.Dns ||
+            !uri.IdnHost.Contains('.') ||
+            uri.IdnHost.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
+            uri.IdnHost.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
+            uri.IdnHost.EndsWith(".internal", StringComparison.OrdinalIgnoreCase) ||
+            uri.IdnHost.EndsWith(".home.arpa", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Herkese açık standart HTTP/HTTPS ilan adresi giriniz.");
 
-        var hosts = _configuration.GetSection("VillaOtomasyon:AllowedHosts")
-            .Get<string[]>() ?? Array.Empty<string>();
-
-        if (!hosts.Contains(uri.IdnHost, StringComparer.OrdinalIgnoreCase))
-            throw new ArgumentException("Bu kaynak siteye izin verilmemiş.");
-
-        return uri;
+        // Fragment ağ isteğine dahil edilmez.
+        return new UriBuilder(uri) { Fragment = "" }.Uri;
     }
 
     // DNS çözümünden sonra doğrudan doğrulanmış IP'ye bağlanır.
@@ -65,6 +67,7 @@ public class VillaGuvenliWebService
             AutomaticDecompression = DecompressionMethods.All,
             ConnectTimeout = TimeSpan.FromSeconds(10),
             PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            MaxConnectionsPerServer = 8,
             ConnectCallback = async (context, ct) =>
             {
                 var addresses = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, ct);
@@ -110,349 +113,138 @@ public class VillaGuvenliWebService
         return result.ToArray();
     }
 
-    private static void AppendText(INode root, StringBuilder output)
+    // Web verisini AI'a aktarırken kimlik bilgisi olabilecek açık alanları
+    // maskele. Bu, herkese açık ilanlarda bile kesin PII temizliği garantisi değildir.
+    internal static string Redact(string text)
     {
-        // İteratif gezinti: çok derin HTML'de recursive stack overflow oluşmaz.
-        var nodes = new Stack<INode>();
-        nodes.Push(root);
-        while (nodes.Count > 0)
+        try
         {
-            var node = nodes.Pop();
-            if (node.NodeType == NodeType.Text)
-            {
-                output.Append(node.TextContent).Append(' ');
-                continue;
-            }
-
-            foreach (var child in node.ChildNodes.Reverse())
-                nodes.Push(child);
+            text = Regex.Replace(text,
+                """(?i)(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|password|secret|session[_-]?id|csrf[_-]?token|email|phoneNumber|guestName|guestPhone|customerName|customerEmail)["']?\s*[:=]\s*)(["'])[^"'\r\n]*\2""",
+                "$1\"[REDACTED]\"", RegexOptions.None, TimeSpan.FromSeconds(1));
+            text = Regex.Replace(text,
+                @"(?i)([?&](?:token|api[_-]?key|key|signature|session|auth|password|x-amz-[^=&\s]+)=)[^&\s""'<>]+",
+                "$1[REDACTED]", RegexOptions.None, TimeSpan.FromSeconds(1));
+            text = Regex.Replace(text, @"(?i)\bBearer\s+[A-Za-z0-9._~-]+",
+                "Bearer [REDACTED]", RegexOptions.None, TimeSpan.FromSeconds(1));
+            text = Regex.Replace(text,
+                @"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b",
+                "[REDACTED_EMAIL]", RegexOptions.None, TimeSpan.FromSeconds(1));
+            return text;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return "[Kaynak güvenli biçimde temizlenemedi.]";
         }
     }
 
-    private const int ExtraLimit = 40_000;
+    internal static string DescribeUrl(Uri uri) =>
+        uri.GetLeftPart(UriPartial.Path); // query/cookie/header AI'a gönderilmez
 
-    private static readonly Regex MapData = new(
-        @"GeoCoordinates|google\s*\.\s*maps\s*\.\s*Marker|ymaps\s*\.\s*Placemark|\b(?:latitude|longitude|latlng|coordinates|markerPosition|placemark)\b",
-        RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(250));
-
-    private static readonly Regex CalendarData = new(
-        @"booked[_-]?dates|unavailable[_-]?dates|closed[_-]?dates|occupied[_-]?dates|blocked[_-]?dates|reserved[_-]?dates|disabled[_-]?dates|availability|calendar|takvim|doluluk|reservationDates|occupied|unavailable|booked|blocked|doluTarih|kapaliTarih",
-        RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(250));
-
-    private static readonly Regex SensitiveData = new(
-        @"api[_-]?key|access[_-]?token|authorization|password|secret|bearer\s|customer|guestName|phoneNumber|email|musteri|guestPhone",
-        RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(250));
-
-    private static void AppendExtra(StringBuilder output, string label, string value)
+    // Basit kırpma: baş ve son korunur, kesildiği açıkça belirtilir.
+    internal static string Clip(string text, int max)
     {
-        if (string.IsNullOrWhiteSpace(value) || output.Length >= ExtraLimit)
-            return;
-
-        // Anahtar/kimlik bilgisi içerebilen parçaları modele iletme.
-        if (SensitiveData.IsMatch(value))
-            return;
-
-        var text = "\n" + label + "\n" + value + "\n";
-        if (text.Length <= ExtraLimit - output.Length)
-            output.Append(text);
+        if (text.Length <= max)
+            return text;
+        if (max < 100)
+            return text[..Math.Max(0, max)];
+        var half = (max - 40) / 2;
+        return text[..half] + "\n[... içerik kısaltıldı ...]\n" + text[^half..];
     }
 
-    private static void CollectEmbedded(
-        IDocument document, Uri uri, bool includeInfo, bool includeCalendar,
-        StringBuilder output)
-    {
-        if (!includeInfo && !includeCalendar)
-            return;
-
-        if (includeInfo)
-        {
-            // Belge etiketi header/footer içinde de bulunabilir.
-            var bodyText = new StringBuilder();
-            if (document.Body != null)
-                AppendText(document.Body, bodyText);
-
-            var permit = VillaKaynakVeri.ReadPermit(bodyText.ToString());
-            if (permit != null)
-                AppendExtra(output, "Villa izin belgesi:",
-                    "T.C. Kültür ve Turizm Bakanlığı Belge No: " + permit);
-
-            var pins = new HashSet<string>();
-            foreach (var item in document.QuerySelectorAll(
-                "iframe[src],a[href],img[src],[data-href],[data-url],[data-src],[data-map-url]"))
-            {
-                foreach (var attr in new[] { "href", "src", "data-href", "data-url", "data-src", "data-map-url" })
-                {
-                    var pin = VillaKaynakVeri.MapEvidence(item.GetAttribute(attr), uri);
-                    if (pin != null)
-                        pins.Add(pin);
-                }
-            }
-
-            foreach (var script in document.QuerySelectorAll("script:not([src])"))
-            {
-                try
-                {
-                    foreach (var pin in VillaKaynakVeri.ScriptMapEvidence(script.TextContent))
-                        pins.Add(pin);
-                }
-                catch (RegexMatchTimeoutException) { }
-            }
-
-            foreach (var pin in pins)
-                AppendExtra(output, "Yandex villa işaretçisi:", pin);
-        }
-
-        if (includeCalendar)
-        {
-            var nights = VillaKaynakVeri.CalendarCells(document).ToHashSet();
-
-            // İlanın gömülü takvim dizileri, açık tarih ve doluluk anahtarı varsa.
-            foreach (var script in document.QuerySelectorAll("script:not([src])"))
-            {
-                try
-                {
-                    foreach (var night in VillaKaynakVeri.CalendarArrays(script.TextContent))
-                        nights.Add(night);
-                }
-                catch (RegexMatchTimeoutException) { }
-            }
-
-            foreach (var night in nights.OrderBy(x => x).Take(1096))
-                AppendExtra(output, "Calendar explicit occupied night:", night);
-        }
-
-        foreach (var element in document.QuerySelectorAll(
-                     "[data-lat],[data-lng],[data-latitude],[data-longitude],[data-coordinates]," +
-                     "[data-booked-dates],[data-unavailable-dates],[data-blocked-dates]," +
-                     "[data-closed-dates],[data-calendar],[data-availability],[data-disabled-dates]"))
-        {
-            var parts = element.Attributes.Where(a => a.Name.StartsWith("data-") &&
-                ((includeInfo && MapData.IsMatch(a.Name)) ||
-                 (includeInfo && (a.Name is "data-lat" or "data-lng")) ||
-                 (includeCalendar && CalendarData.IsMatch(a.Name))))
-                .Select(a => a.Name + "=" + a.Value);
-
-            AppendExtra(output, "HTML data attributes:", string.Join(" | ", parts));
-        }
-
-        // Harici JavaScript çalıştırılmaz. Sadece sayfanın içine gömülü veri incelenir.
-        foreach (var script in document.QuerySelectorAll("script:not([src])"))
-        {
-            if (output.Length >= ExtraLimit)
-                break;
-
-            var value = script.TextContent;
-            if (value.Length == 0)
-                continue;
-
-            try
-            {
-                var relevant = (includeInfo && MapData.IsMatch(value)) ||
-                               (includeCalendar && CalendarData.IsMatch(value));
-                if (!relevant)
-                    continue;
-
-                if (value.Length <= 12_000)
-                {
-                    AppendExtra(output, "Embedded script data:", value);
-                    continue;
-                }
-
-                // Büyük scriptlerde her anahtar çevresinden sınırlı bir parça al.
-                var matches = new List<System.Text.RegularExpressions.Match>();
-                if (includeInfo)
-                    matches.AddRange(MapData.Matches(value).Cast<System.Text.RegularExpressions.Match>().Take(20));
-                if (includeCalendar)
-                    matches.AddRange(CalendarData.Matches(value).Cast<System.Text.RegularExpressions.Match>().Take(20));
-
-                var previousEnd = 0;
-                foreach (var match in matches.OrderBy(m => m.Index))
-                {
-                    var start = Math.Max(0, match.Index - 200);
-                    var end = Math.Min(value.Length, match.Index + 3500);
-                    if (start < previousEnd)
-                        continue;
-                    AppendExtra(output, "Embedded script excerpt:", value[start..end]);
-                    previousEnd = end;
-                }
-            }
-            catch (RegexMatchTimeoutException)
-            {
-                // Tek bir yoğun script diğer verileri engellemesin.
-            }
-        }
-    }
-
-    // Yalnızca yönetici tarafından önceden doğrulanmış, herkese açık JSON GET
-    // kaynakları. İlanın kendisi yeni bir URL veya HTTP metodu belirleyemez.
-    private async Task CollectPublicJsonAsync(
-        Uri page, bool includeInfo, bool includeCalendar, StringBuilder output,
-        List<string> warnings, CancellationToken ct, CancellationToken callerToken)
-    {
-        var foundCalendarSource = false;
-        var attempts = 0;
-        foreach (var config in _configuration.GetSection("VillaOtomasyon:PublicJsonSources")
-                     .GetChildren().Take(12))
-        {
-            var host = config["Host"];
-            var kind = config["Kind"];
-            var template = config["PathTemplate"];
-
-            if (!string.Equals(host, page.IdnHost, StringComparison.OrdinalIgnoreCase) ||
-                string.IsNullOrWhiteSpace(template) ||
-                !template.StartsWith("/", StringComparison.Ordinal) ||
-                template.StartsWith("//", StringComparison.Ordinal) ||
-                !((includeCalendar && kind == "calendar") || (includeInfo && kind == "map")))
-                continue;
-
-            if (attempts++ >= 3)
-                break;
-
-            if (kind == "calendar")
-                foundCalendarSource = true;
-
-            try
-            {
-                var slug = page.AbsolutePath.TrimEnd('/').Split('/').Last();
-                var path = template.Replace("{slug}", Uri.EscapeDataString(Uri.UnescapeDataString(slug)));
-                if (path.Contains('{') || path.Contains('}'))
-                    throw new ArgumentException("JSON kaynak şablonu geçersiz.");
-
-                var uri = ValidateUrl(new Uri(page, path).AbsoluteUri);
-                if (!string.Equals(uri.IdnHost, page.IdnHost, StringComparison.OrdinalIgnoreCase))
-                    throw new ArgumentException("JSON kaynağı aynı siteye ait olmalı.");
-
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeout.CancelAfter(TimeSpan.FromSeconds(8));
-                using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-                request.Headers.UserAgent.ParseAdd("NastariaVillaImport/1.0");
-                request.Headers.Accept.ParseAdd("application/json");
-                using var response = await _http.SendAsync(
-                    request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-
-                var mediaType = response.Content.Headers.ContentType?.MediaType;
-                if (!response.IsSuccessStatusCode ||
-                    !(mediaType == "application/json" || (mediaType?.EndsWith("+json") ?? false)))
-                    throw new InvalidOperationException("JSON kaynağı okunamadı.");
-
-                var bytes = await ReadLimitedAsync(response.Content, 256 * 1024, timeout.Token);
-                using var json = JsonDocument.Parse(bytes);
-                var data = JsonSerializer.Serialize(json.RootElement);
-                if (data.Length > ExtraLimit - output.Length || SensitiveData.IsMatch(data))
-                    throw new InvalidOperationException("JSON kaynak verisi aktarıma uygun değil.");
-
-                if (kind == "calendar" && template.Contains("{slug}", StringComparison.Ordinal))
-                    foreach (var night in VillaKaynakVeri.CalendarArrays(data).Distinct())
-                        AppendExtra(output, "Calendar explicit occupied night:", night);
-
-                AppendExtra(output, "Verified configured public " + kind + " JSON:", data);
-            }
-            catch (Exception ex) when (!callerToken.IsCancellationRequested &&
-                ex is HttpRequestException or ArgumentException or InvalidOperationException
-                    or JsonException or OperationCanceledException or RegexMatchTimeoutException)
-            {
-                warnings.Add("Yapılandırılmış " + kind + " JSON kaynağı okunamadı; veri tahmin edilmedi.");
-            }
-        }
-
-        if (includeCalendar && !foundCalendarSource)
-            warnings.Add("Canlı takvim API kaynağı tanımlı değil; yalnızca ilanın HTML ve gömülü takvim verileri incelendi.");
-    }
-
-    // Dinamik HTML de aynı metin ve kanıt filtresinden geçirilir.
-    internal static string ExtractRenderedHtml(string html, Uri uri,
-        bool includeInfo, bool includeCalendar)
+    internal static string DescribeHtml(string html, Uri uri, int max)
     {
         var document = new HtmlParser().ParseDocument(html);
-        var extra = new StringBuilder();
-        CollectEmbedded(document, uri, includeInfo, includeCalendar, extra);
-
-        foreach (var item in document.QuerySelectorAll(
-                     "script,style,noscript,iframe,nav,footer,header"))
-            item.Remove();
-
-        var output = new StringBuilder();
+        var builder = new StringBuilder();
+        // Tam HTML ayrıca eklenecek: burada görünür metin + tabloları öne al.
         foreach (var row in document.QuerySelectorAll("tr"))
-            output.AppendLine(string.Join(" | ", row.QuerySelectorAll("th,td")
+            builder.AppendLine(string.Join(" | ", row.QuerySelectorAll("th,td")
                 .Select(c => c.TextContent.Trim())));
 
-        if (document.Body != null)
-            AppendText(document.Body, output);
+        foreach (var node in document.QuerySelectorAll("script,style,noscript"))
+            node.Remove();
 
-        var text = output.ToString();
-        return extra.ToString() + "\n" + text[..Math.Min(text.Length, 35_000)];
+        builder.AppendLine(document.Body?.TextContent ?? "");
+        return Clip(Redact(builder.ToString()), max);
     }
 
-    internal static bool RelevantBrowserData(string data, bool info, bool calendar)
+    internal static async Task<(HttpResponseMessage Response, Uri Url)> GetPublicAsync(
+        HttpClient http, Uri target, CancellationToken ct, Uri? referrer = null,
+        string? originHeader = null, string? accept = null)
     {
-        if (string.IsNullOrWhiteSpace(data) || data.Length > 30_000 ||
-            SensitiveData.IsMatch(data))
-            return false;
+        for (var hop = 0; hop <= 5; hop++)
+        {
+            using var outgoing = new HttpRequestMessage(HttpMethod.Get, target);
+            outgoing.Headers.UserAgent.ParseAdd(
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+            if (referrer != null)
+                outgoing.Headers.Referrer = new Uri(referrer.GetLeftPart(UriPartial.Authority) + "/");
+            if (!string.IsNullOrWhiteSpace(originHeader))
+                outgoing.Headers.TryAddWithoutValidation("Origin", originHeader);
+            if (!string.IsNullOrWhiteSpace(accept))
+                outgoing.Headers.TryAddWithoutValidation("Accept", accept);
 
-        return (info && MapData.IsMatch(data)) ||
-               (calendar && CalendarData.IsMatch(data));
+            var response = await http.SendAsync(outgoing, HttpCompletionOption.ResponseHeadersRead, ct);
+            if ((int)response.StatusCode is 301 or 302 or 303 or 307 or 308)
+            {
+                var location = response.Headers.Location;
+                response.Dispose();
+                if (location == null || hop == 5)
+                    throw new HttpRequestException("Yönlendirme tamamlanamadı.");
+                target = ValidatePublicUrl(new Uri(target, location).AbsoluteUri);
+                continue;
+            }
+
+            return (response, target);
+        }
+        throw new HttpRequestException("Yönlendirme tamamlanamadı.");
     }
 
     public async Task<(string Url, string Text, bool Truncated, List<string> Warnings)> ReadAsync(
         string url, CancellationToken ct, bool includeInfo = true, bool includeCalendar = false)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(35));
-        var uri = ValidateUrl(url);
+        timeout.CancelAfter(TimeSpan.FromSeconds(40));
+        var target = ValidateUrl(url);
+        var fetched = await GetPublicAsync(_http, target, timeout.Token);
+        using var response = fetched.Response;
+        if (!response.IsSuccessStatusCode)
+            throw new InvalidOperationException("Kaynak site okunamadı. HTTP " + (int)response.StatusCode);
+        if (response.Content.Headers.ContentType?.MediaType is not ("text/html" or "application/xhtml+xml"))
+            throw new ArgumentException("Kaynak bir HTML villa sayfası olmalıdır.");
 
-        for (int redirect = 0; redirect <= 3; redirect++)
+        var bytes = await ReadLimitedAsync(response.Content, 10 * 1024 * 1024, timeout.Token);
+        var html = Encoding.UTF8.GetString(bytes);
+        var limit = Math.Clamp(_configuration.GetValue("VillaOtomasyon:Source:StaticChars", 130_000), 30_000, 600_000);
+        var visible = DescribeHtml(html, fetched.Url, limit / 3);
+        var raw = Redact(html);
+        var facts = new List<string>();
+        if (includeInfo)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-            request.Headers.UserAgent.ParseAdd("NastariaVillaImport/1.0");
-            using var response = await _http.SendAsync(
-                request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-
-            if ((int)response.StatusCode is 301 or 302 or 303 or 307 or 308)
+            try
             {
-                if (response.Headers.Location == null || redirect == 3)
-                    throw new ArgumentException("Kaynak yönlendirmesi geçersiz.");
-                uri = ValidateUrl(new Uri(uri, response.Headers.Location).AbsoluteUri);
-                continue;
+                var doc = new HtmlParser().ParseDocument(html);
+                foreach (var script in doc.QuerySelectorAll("script:not([src])"))
+                    facts.AddRange(VillaKaynakVeri.ScriptMapEvidence(script.TextContent));
+
+                foreach (var el in doc.QuerySelectorAll("a[href], iframe[src]"))
+                {
+                    var pin = VillaKaynakVeri.MapEvidence(el.GetAttribute("href") ?? el.GetAttribute("src"), fetched.Url);
+                    if (pin != null)
+                        facts.Add(pin);
+                }
+
+                var permit = VillaKaynakVeri.ReadPermit(visible);
+                if (permit != null)
+                    facts.Add("T.C. Kültür ve Turizm Bakanlığı Belge No: " + permit);
             }
-
-            if (!response.IsSuccessStatusCode)
-                throw new InvalidOperationException("Kaynak site okunamadı. HTTP " + (int)response.StatusCode);
-
-            if (response.Content.Headers.ContentType?.MediaType is not ("text/html" or "application/xhtml+xml"))
-                throw new ArgumentException("Kaynak bir HTML villa sayfası olmalıdır.");
-
-            var bytes = await ReadLimitedAsync(response.Content, 3 * 1024 * 1024, timeout.Token);
-            var html = Encoding.UTF8.GetString(bytes);
-            var document = new HtmlParser().ParseDocument(html);
-            var output = new StringBuilder();
-            var warnings = new List<string>();
-            var extra = new StringBuilder();
-            CollectEmbedded(document, uri, includeInfo, includeCalendar, extra);
-            await CollectPublicJsonAsync(uri, includeInfo, includeCalendar, extra,
-                warnings, timeout.Token, ct);
-
-            // Şema verileri ve tablo satırları tarih/fiyat bağlamını korur.
-            foreach (var script in document.QuerySelectorAll("script[type='application/ld+json']"))
-                output.AppendLine(script.TextContent);
-
-            foreach (var item in document.QuerySelectorAll("script,style,noscript,iframe,nav,footer,header"))
-                item.Remove();
-
-            foreach (var row in document.QuerySelectorAll("tr"))
-                output.AppendLine(string.Join(" | ", row.QuerySelectorAll("th,td").Select(c => c.TextContent.Trim())));
-
-            if (document.Body != null)
-                AppendText(document.Body, output);
-            var source = output.ToString();
-            if (string.IsNullOrWhiteSpace(source))
-                throw new InvalidOperationException("Sayfada okunabilir içerik bulunamadı.");
-
-            const int maxChars = 90_000;
-            return (uri.AbsoluteUri,
-                extra.ToString() + "\n" + source[..Math.Min(source.Length, maxChars)],
-                source.Length > maxChars || extra.Length >= ExtraLimit, warnings);
+            catch (RegexMatchTimeoutException) { }
         }
 
-        throw new ArgumentException("Kaynak yönlendirmesi tamamlanamadı.");
+        var output = string.Join("\n", facts.Distinct().Take(50)) +
+            "\nSTATIC VISIBLE TEXT:\n" + visible +
+            "\nSTATIC HTML (including inline scripts and hydration):\n" + Clip(raw, limit - visible.Length - 150);
+
+        return (fetched.Url.AbsoluteUri, output, raw.Length + visible.Length > limit, new());
     }
 }
