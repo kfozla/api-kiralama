@@ -1,6 +1,9 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.WebUtilities;
 using AngleSharp.Html.Parser;
 using AngleSharp.Dom;
 
@@ -126,8 +129,207 @@ public class VillaGuvenliWebService
         }
     }
 
-    public async Task<(string Url, string Text, bool Truncated)> ReadAsync(
-        string url, CancellationToken ct)
+    private const int ExtraLimit = 40_000;
+
+    private static readonly Regex MapData = new(
+        @"GeoCoordinates|ymaps\s*\.\s*Placemark|\b(?:latitude|longitude|latlng|coordinates|markerPosition|placemark)\b",
+        RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(250));
+
+    private static readonly Regex CalendarData = new(
+        @"booked[_-]?dates|unavailable[_-]?dates|closed[_-]?dates|occupied[_-]?dates|blocked[_-]?dates|reserved[_-]?dates|disabled[_-]?dates|availability|calendar|takvim|doluluk",
+        RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(250));
+
+    private static readonly Regex SensitiveData = new(
+        @"api[_-]?key|access[_-]?token|authorization|password|secret|bearer\s|customer|guestName|phoneNumber|email",
+        RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(250));
+
+    private static void AppendExtra(StringBuilder output, string label, string value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || output.Length >= ExtraLimit)
+            return;
+
+        // Anahtar/kimlik bilgisi içerebilen parçaları modele iletme.
+        if (SensitiveData.IsMatch(value))
+            return;
+
+        var text = "\n" + label + "\n" + value + "\n";
+        if (text.Length <= ExtraLimit - output.Length)
+            output.Append(text);
+    }
+
+    private static void CollectEmbedded(
+        IDocument document, Uri uri, bool includeInfo, bool includeCalendar,
+        StringBuilder output)
+    {
+        if (!includeInfo && !includeCalendar)
+            return;
+
+        if (includeInfo)
+        {
+            foreach (var item in document.QuerySelectorAll("iframe[src],a[href]"))
+            {
+                var raw = item.GetAttribute("src") ?? item.GetAttribute("href");
+                if (string.IsNullOrWhiteSpace(raw) ||
+                    !Uri.TryCreate(uri, raw, out var map) || map.Scheme != "https")
+                    continue;
+
+                // Yandex harita merkezini değil, sadece açık pt işaretçi parametresini al.
+                var host = map.IdnHost.ToLowerInvariant();
+                if (host != "yandex.com" && host != "yandex.ru" &&
+                    host != "yandex.com.tr" && host != "maps.yandex.com" &&
+                    host != "maps.yandex.ru" && host != "maps.yandex.com.tr")
+                    continue;
+
+                var query = QueryHelpers.ParseQuery(map.Query);
+                if (!query.TryGetValue("pt", out var marker))
+                    continue;
+
+                var value = marker.ToString();
+                // Birden fazla pin varsa hangisinin villa olduğu kesin değil.
+                if (!Regex.IsMatch(value,
+                    @"^[+-]?\d{1,3}\.\d+,[+-]?\d{1,3}\.\d+(?:,[a-zA-Z0-9_-]+)?$"))
+                    continue;
+
+                AppendExtra(output, "Yandex marker pt (longitude,latitude):", value);
+            }
+        }
+
+        foreach (var element in document.QuerySelectorAll(
+                     "[data-lat],[data-lng],[data-latitude],[data-longitude],[data-coordinates]," +
+                     "[data-booked-dates],[data-unavailable-dates],[data-blocked-dates]," +
+                     "[data-closed-dates],[data-calendar],[data-availability],[data-disabled-dates]"))
+        {
+            var parts = element.Attributes.Where(a => a.Name.StartsWith("data-") &&
+                ((includeInfo && MapData.IsMatch(a.Name)) ||
+                 (includeInfo && (a.Name is "data-lat" or "data-lng")) ||
+                 (includeCalendar && CalendarData.IsMatch(a.Name))))
+                .Select(a => a.Name + "=" + a.Value);
+
+            AppendExtra(output, "HTML data attributes:", string.Join(" | ", parts));
+        }
+
+        // Harici JavaScript çalıştırılmaz. Sadece sayfanın içine gömülü veri incelenir.
+        foreach (var script in document.QuerySelectorAll("script:not([src])"))
+        {
+            if (output.Length >= ExtraLimit)
+                break;
+
+            var value = script.TextContent;
+            if (value.Length == 0)
+                continue;
+
+            try
+            {
+                var relevant = (includeInfo && MapData.IsMatch(value)) ||
+                               (includeCalendar && CalendarData.IsMatch(value));
+                if (!relevant)
+                    continue;
+
+                if (value.Length <= 12_000)
+                {
+                    AppendExtra(output, "Embedded script data:", value);
+                    continue;
+                }
+
+                // Büyük scriptlerde her anahtar çevresinden sınırlı bir parça al.
+                var matches = new List<System.Text.RegularExpressions.Match>();
+                if (includeInfo)
+                    matches.AddRange(MapData.Matches(value).Cast<System.Text.RegularExpressions.Match>().Take(20));
+                if (includeCalendar)
+                    matches.AddRange(CalendarData.Matches(value).Cast<System.Text.RegularExpressions.Match>().Take(20));
+
+                var previousEnd = 0;
+                foreach (var match in matches.OrderBy(m => m.Index))
+                {
+                    var start = Math.Max(0, match.Index - 200);
+                    var end = Math.Min(value.Length, match.Index + 3500);
+                    if (start < previousEnd)
+                        continue;
+                    AppendExtra(output, "Embedded script excerpt:", value[start..end]);
+                    previousEnd = end;
+                }
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                // Tek bir yoğun script diğer verileri engellemesin.
+            }
+        }
+    }
+
+    // Yalnızca yönetici tarafından önceden doğrulanmış, herkese açık JSON GET
+    // kaynakları. İlanın kendisi yeni bir URL veya HTTP metodu belirleyemez.
+    private async Task CollectPublicJsonAsync(
+        Uri page, bool includeInfo, bool includeCalendar, StringBuilder output,
+        List<string> warnings, CancellationToken ct, CancellationToken callerToken)
+    {
+        var foundCalendarSource = false;
+        var attempts = 0;
+        foreach (var config in _configuration.GetSection("VillaOtomasyon:PublicJsonSources")
+                     .GetChildren().Take(12))
+        {
+            var host = config["Host"];
+            var kind = config["Kind"];
+            var template = config["PathTemplate"];
+
+            if (!string.Equals(host, page.IdnHost, StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrWhiteSpace(template) ||
+                !template.StartsWith("/", StringComparison.Ordinal) ||
+                template.StartsWith("//", StringComparison.Ordinal) ||
+                !((includeCalendar && kind == "calendar") || (includeInfo && kind == "map")))
+                continue;
+
+            if (attempts++ >= 3)
+                break;
+
+            if (kind == "calendar")
+                foundCalendarSource = true;
+
+            try
+            {
+                var slug = page.AbsolutePath.TrimEnd('/').Split('/').Last();
+                var path = template.Replace("{slug}", Uri.EscapeDataString(Uri.UnescapeDataString(slug)));
+                if (path.Contains('{') || path.Contains('}'))
+                    throw new ArgumentException("JSON kaynak şablonu geçersiz.");
+
+                var uri = ValidateUrl(new Uri(page, path).AbsoluteUri);
+                if (!string.Equals(uri.IdnHost, page.IdnHost, StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException("JSON kaynağı aynı siteye ait olmalı.");
+
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(8));
+                using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+                request.Headers.UserAgent.ParseAdd("NastariaVillaImport/1.0");
+                request.Headers.Accept.ParseAdd("application/json");
+                using var response = await _http.SendAsync(
+                    request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+
+                var mediaType = response.Content.Headers.ContentType?.MediaType;
+                if (!response.IsSuccessStatusCode ||
+                    !(mediaType == "application/json" || (mediaType?.EndsWith("+json") ?? false)))
+                    throw new InvalidOperationException("JSON kaynağı okunamadı.");
+
+                var bytes = await ReadLimitedAsync(response.Content, 256 * 1024, timeout.Token);
+                using var json = JsonDocument.Parse(bytes);
+                var data = JsonSerializer.Serialize(json.RootElement);
+                if (data.Length > ExtraLimit - output.Length || SensitiveData.IsMatch(data))
+                    throw new InvalidOperationException("JSON kaynak verisi aktarıma uygun değil.");
+
+                AppendExtra(output, "Verified configured public " + kind + " JSON:", data);
+            }
+            catch (Exception ex) when (!callerToken.IsCancellationRequested &&
+                ex is HttpRequestException or ArgumentException or InvalidOperationException
+                    or JsonException or OperationCanceledException or RegexMatchTimeoutException)
+            {
+                warnings.Add("Yapılandırılmış " + kind + " JSON kaynağı okunamadı; veri tahmin edilmedi.");
+            }
+        }
+
+        if (includeCalendar && !foundCalendarSource)
+            warnings.Add("Canlı takvim API kaynağı tanımlı değil; yalnızca ilanın HTML ve gömülü takvim verileri incelendi.");
+    }
+
+    public async Task<(string Url, string Text, bool Truncated, List<string> Warnings)> ReadAsync(
+        string url, CancellationToken ct, bool includeInfo = true, bool includeCalendar = false)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(35));
@@ -158,6 +360,11 @@ public class VillaGuvenliWebService
             var html = Encoding.UTF8.GetString(bytes);
             var document = new HtmlParser().ParseDocument(html);
             var output = new StringBuilder();
+            var warnings = new List<string>();
+            var extra = new StringBuilder();
+            CollectEmbedded(document, uri, includeInfo, includeCalendar, extra);
+            await CollectPublicJsonAsync(uri, includeInfo, includeCalendar, extra,
+                warnings, timeout.Token, ct);
 
             // Şema verileri ve tablo satırları tarih/fiyat bağlamını korur.
             foreach (var script in document.QuerySelectorAll("script[type='application/ld+json']"))
@@ -176,7 +383,9 @@ public class VillaGuvenliWebService
                 throw new InvalidOperationException("Sayfada okunabilir içerik bulunamadı.");
 
             const int maxChars = 90_000;
-            return (uri.AbsoluteUri, source[..Math.Min(source.Length, maxChars)], source.Length > maxChars);
+            return (uri.AbsoluteUri,
+                source[..Math.Min(source.Length, maxChars)] + "\n" + extra,
+                source.Length > maxChars || extra.Length >= ExtraLimit, warnings);
         }
 
         throw new ArgumentException("Kaynak yönlendirmesi tamamlanamadı.");
