@@ -10,8 +10,8 @@ internal static class VillaDonemVeri
 {
     private static readonly CultureInfo Tr = CultureInfo.GetCultureInfo("tr-TR");
     private static readonly Regex Ranges = new(
-        @"(?<!\d)(?<d1>\d{1,2})\s+(?<m1>Ocak|Şubat|Mart|Nisan|Mayıs|Haziran|Temmuz|Ağustos|Eylül|Ekim|Kasım|Aralık)(?:\s+(?<y1>20\d{2}))?\s*[-–—~]\s*(?<d2>\d{1,2})\s+(?<m2>Ocak|Şubat|Mart|Nisan|Mayıs|Haziran|Temmuz|Ağustos|Eylül|Ekim|Kasım|Aralık)\s+(?<y2>20\d{2})(?!\d)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+        @"(?<!\d)(?<d1>\d{1,2})\s+(?<m1>Ocak|Oca|Şubat|Şub|Mart|Mar|Nisan|Nis|Mayıs|May|Haziran|Haz|Temmuz|Tem|Ağustos|Ağu|Eylül|Eyl|Ekim|Eki|Kasım|Kas|Aralık|Ara)(?:\s+(?<y1>20\d{2}))?\s*[-–—~]\s*(?<d2>\d{1,2})\s+(?<m2>Ocak|Oca|Şubat|Şub|Mart|Mar|Nisan|Nis|Mayıs|May|Haziran|Haz|Temmuz|Tem|Ağustos|Ağu|Eylül|Eyl|Ekim|Eki|Kasım|Kas|Aralık|Ara)\s+(?<y2>20\d{2})(?!\d)",
+        RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
 
     private static readonly Regex Weekly = new(
         @"₺\s*(?<n>\d[\d.,]*)\s*Haftalık",
@@ -80,6 +80,13 @@ internal static class VillaDonemVeri
             .OrderBy(x => x.BaslangicTarihi).ToList();
     }
 
+    private static string ExpandMonth(string month)
+    {
+        var names = new[] { "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+            "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık" };
+        return names.FirstOrDefault(x => x.StartsWith(month, true, Tr)) ?? month;
+    }
+
     private static bool TryPrintedRange(Match match, out DateOnly first, out DateOnly last)
     {
         first = default;
@@ -87,86 +94,101 @@ internal static class VillaDonemVeri
         if (!match.Success) return false;
         var year = int.Parse(match.Groups["y2"].Value, CultureInfo.InvariantCulture);
         if (!DateOnly.TryParseExact(
-            $"{match.Groups["d2"].Value} {match.Groups["m2"].Value} {year}",
+            $"{match.Groups["d2"].Value} {ExpandMonth(match.Groups["m2"].Value)} {year}",
             "d MMMM yyyy", Tr, DateTimeStyles.AllowWhiteSpaces, out last)) return false;
         var startYear = match.Groups["y1"].Success
             ? int.Parse(match.Groups["y1"].Value, CultureInfo.InvariantCulture) : year;
         if (!DateOnly.TryParseExact(
-            $"{match.Groups["d1"].Value} {match.Groups["m1"].Value} {startYear}",
+            $"{match.Groups["d1"].Value} {ExpandMonth(match.Groups["m1"].Value)} {startYear}",
             "d MMMM yyyy", Tr, DateTimeStyles.AllowWhiteSpaces, out first)) return false;
         if (!match.Groups["y1"].Success && first > last && first.Year > 1)
             first = first.AddYears(-1);
         return first <= last && last != DateOnly.MaxValue && last.DayNumber - first.DayNumber <= 366;
     }
 
-    // Fiyat için kaynak metninde doğrulanabilir bir kayıt isteriz.
-    // Kaynakta bulunmayan "1 ... 14000" tipi takvim tahminleri kabul edilmez.
+    // Birebir kanıt bulunamayan dönemleri silmek yerine önizlemede işaretle.
+    // Biçim, para birimi, dönem türü ve çakışma kontrolleri devam eder.
+    internal const string ReviewPrefix = "[KONTROL GEREKİYOR] ";
+
     internal static List<VillaHamFiyat> ValidateAiPrices(IEnumerable<VillaHamFiyat> raw,
         string source, List<string> warnings)
     {
         var accepted = new List<VillaHamFiyat>();
         var rejected = 0;
-        var corrected = 0;
+        var review = 0;
+
         static string Flat(string value) => Regex.Replace(value, @"\s+", " ").Trim();
         var flatSource = Flat(source);
+
         foreach (var row in raw)
         {
             if (row == null || row.KaynakTuru is not ("donem_tablosu" or "api_donemi") ||
-                string.IsNullOrWhiteSpace(row.Kanit) || !TryDate(row.BaslangicTarihi, out var a) ||
+                !TryDate(row.BaslangicTarihi, out var a) ||
                 !TryDate(row.BitisTarihi, out var b) || a > b)
-            { rejected++; continue; }
-            var proof = Flat(row.Kanit);
-            if (proof.Length > 2800 || proof.Contains("...") || proof.Contains('…') ||
-                !flatSource.Contains(proof, StringComparison.OrdinalIgnoreCase) ||
-                !Regex.IsMatch(proof, @"₺|\b(?:TRY|TL)\b", RegexOptions.IgnoreCase))
-            { rejected++; continue; }
-
-            var money = Regex.Matches(proof, @"(?<!\d)\d[\d.,]*(?!\d)").Cast<Match>();
-            if (!money.Any(m =>
-                (decimal.TryParse(m.Value, NumberStyles.Number, Tr, out var tr) && tr == row.Tutar) ||
-                (decimal.TryParse(m.Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var inv) && inv == row.Tutar)))
-            { rejected++; continue; }
-
-            // Türkçe açık tarih tablosunda bitiş tarihi, işaretli son gün.
-            // Tarih aralığını yeniden AI'a hesaplatma. Kaynak çıkış/hariç
-            // olduğunu açıkça söylüyorsa bu varsayım uygulanmaz.
-            var endKind = row.BitisTuru;
-            if (row.KaynakTuru == "donem_tablosu" &&
-                TryPrintedRange(Ranges.Match(proof), out var first, out var last))
             {
-                if (first != a || last != b) { rejected++; continue; }
+                rejected++;
+                continue;
+            }
+
+            var proof = Flat(row.Kanit ?? "");
+            var literal = proof.Length > 0 && proof.Length <= 2800 &&
+                !proof.Contains("...") && !proof.Contains('…') &&
+                flatSource.Contains(proof, StringComparison.OrdinalIgnoreCase);
+
+            var currency = Regex.IsMatch(proof, @"₺|\b(?:TRY|TL)\b", RegexOptions.IgnoreCase);
+            var money = Regex.Matches(proof, @"(?<!\d)\d[\d.,]*(?!\d)").Cast<Match>();
+            var amount = money.Any(m =>
+                (decimal.TryParse(m.Value, NumberStyles.Number, Tr, out var tr) && tr == row.Tutar) ||
+                (decimal.TryParse(m.Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var inv) && inv == row.Tutar));
+
+            var dates = false;
+            var endKind = row.BitisTuru;
+            if (row.KaynakTuru == "donem_tablosu")
+            {
+                // Açık tablo son yazılan geceyi kapsar. API çıkış türünü
+                // aynı varsayımla değiştirmiyoruz.
                 var exclusive = Regex.IsMatch(proof, @"\b(?:çıkış|cikis|hariç|haric|checkout|exclusive)\b",
                     RegexOptions.IgnoreCase);
-                if (!exclusive && row.BitisTuru != "son_gece")
-                {
-                    endKind = "son_gece";
-                    corrected++;
-                }
+                if (!exclusive) endKind = "son_gece";
+
+                if (TryPrintedRange(Ranges.Match(proof), out var first, out var last))
+                    dates = first == a && last == b;
             }
-            else
+
+            if (!dates)
             {
-                // ISO/API, sayısal veya İngilizce tarihleri doğrudan aynı
-                // kayıt içinde doğrula; sadece ay başlığı yeterli değildir.
                 bool ContainsDate(DateOnly day) => new[] {
                     day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                     day.ToString("d.M.yyyy", CultureInfo.InvariantCulture),
                     day.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture),
                     day.ToString("d/M/yyyy", CultureInfo.InvariantCulture),
                     day.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture),
-                    day.ToString("d MMMM yyyy", Tr), day.ToString("d MMMM yyyy", CultureInfo.InvariantCulture),
-                    day.ToString("MMMM d, yyyy", CultureInfo.InvariantCulture)
+                    day.ToString("d MMMM yyyy", Tr),
+                    day.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)
                 }.Any(x => proof.Contains(x, StringComparison.OrdinalIgnoreCase));
-                if (!ContainsDate(a) || !ContainsDate(b)) { rejected++; continue; }
+                dates = ContainsDate(a) && ContainsDate(b);
             }
+
+            var verified = literal && currency && amount && dates;
+            if (!verified) review++;
+
             accepted.Add(new VillaHamFiyat
             {
-                BaslangicTarihi = row.BaslangicTarihi, BitisTarihi = row.BitisTarihi,
-                BitisTuru = endKind, Tutar = row.Tutar, TutarBirim = row.TutarBirim,
-                KaynakTuru = row.KaynakTuru, ParaBirimi = row.ParaBirimi, Kanit = row.Kanit
+                BaslangicTarihi = row.BaslangicTarihi,
+                BitisTarihi = row.BitisTarihi,
+                BitisTuru = endKind,
+                Tutar = row.Tutar,
+                TutarBirim = row.TutarBirim,
+                KaynakTuru = row.KaynakTuru,
+                ParaBirimi = row.ParaBirimi,
+                Kanit = (verified ? "" : ReviewPrefix) +
+                    VillaGuvenliWebService.Clip(proof.Length == 0 ? "AI fiyat önerisi; kaynak metni eşleşmedi." : proof, 2400)
             });
         }
-        if (rejected > 0) warnings.Add($"V8: {rejected} AI fiyat önerisi aynı kaynak kaydında tarih/tutar/para birimi kanıtı olmadığı için atlandı.");
-        if (corrected > 0) warnings.Add($"V8: {corrected} açık fiyat tablosu bitişi son gece olarak düzeltildi.");
+        if (rejected > 0)
+            warnings.Add($"V9: {rejected} biçim veya kaynak türü geçersiz fiyat önerisi atlandı.");
+        if (review > 0)
+            warnings.Add($"V9: {review} AI fiyat önerisinin kanıtı birebir eşleşmedi; geçerli ve çakışmayanlar KONTROL GEREKİYOR etiketiyle önizlenir.");
         return accepted;
     }
 
@@ -206,7 +228,7 @@ internal static class VillaDonemVeri
                 });
         }
         if (result.Count > 0)
-            warnings.Add("V8: Açık fiyat dönemi bulunamadı; yalnız gerçek tarihli tekil günlük TL fiyatları önizlendi. Eksik günler doldurulmadı.");
+            warnings.Add("V9: Açık fiyat dönemi bulunamadı; yalnız gerçek tarihli tekil günlük TL fiyatları önizlendi. Eksik günler doldurulmadı.");
         return result.Take(200).ToList();
     }
 
@@ -264,7 +286,7 @@ internal static class VillaDonemVeri
             });
         }
         if (rejected > 0)
-            warnings.Add($"V8: {rejected} fiyat satırı tarih türü/para birimi/tutar veya tarih sınırı belirsiz/geçersiz olduğu için atlandı.");
+            warnings.Add($"V9: {rejected} fiyat satırı tarih türü/para birimi/tutar veya tarih sınırı belirsiz/geçersiz olduğu için atlandı.");
         return rows;
     }
 
@@ -293,7 +315,13 @@ internal static class VillaDonemVeri
             output.Add(row);
         }
 
-        var secondary = ai.DistinctBy(x => (x.BaslangicTarihi, x.BitisTarihi, x.GecelikFiyat)).ToList();
+        bool NeedsReview(VillaFiyatDonemi row) =>
+            row.Kanit?.StartsWith(ReviewPrefix, StringComparison.Ordinal) == true;
+        var secondary = ai.OrderBy(NeedsReview)
+            .DistinctBy(x => (x.BaslangicTarihi, x.BitisTarihi, x.GecelikFiyat)).ToList();
+        // Doğrulanmış AI satırları çakışan tahmini satırlardan önceliklidir.
+        secondary = secondary.Where(row => !NeedsReview(row) ||
+            !secondary.Any(other => !NeedsReview(other) && Overlap(row, other))).ToList();
         foreach (var row in secondary.OrderBy(x => x.BaslangicTarihi))
         {
             if (output.Any(other => Overlap(row, other)))
@@ -309,9 +337,181 @@ internal static class VillaDonemVeri
             output.Add(row);
         }
         if (conflicts > 0)
-            warnings.Add($"V8: {conflicts} örtüşen/çelişkili fiyat önerisi atlandı; fiyat tablosunu panelde kontrol edin.");
-        if (output.Count > 200) warnings.Add("V8: Fiyat önizlemesi 200 dönem ile sınırlı.");
+            warnings.Add($"V9: {conflicts} örtüşen/çelişkili fiyat önerisi atlandı; fiyat tablosunu panelde kontrol edin.");
+        if (output.Count > 200) warnings.Add("V9: Fiyat önizlemesi 200 dönem ile sınırlı.");
         return output.OrderBy(x => x.BaslangicTarihi).Take(200).ToList();
+    }
+
+    // Semantik işaretler: bir siteye/HTML kütüphanesine bağlı değildir.
+    // "disabled", "not available", yalnız tarih veya tutar yeterli değildir.
+    private static string SemanticText(string raw)
+    {
+        var text = Regex.Replace(raw, @"([a-z0-9])([A-Z])", "$1 $2");
+        text = text.ToLower(Tr).Replace('ı', 'i').Normalize(System.Text.NormalizationForm.FormD);
+        text = new string(text.Where(x => CharUnicodeInfo.GetUnicodeCategory(x) !=
+            UnicodeCategory.NonSpacingMark).ToArray());
+        return Regex.Replace(text, @"[^a-z0-9]+", " ").Trim();
+    }
+
+    private const string Occupied = @"(?:dolu|booked|reserved|occupied|blocked|bloke|rezerve|rezervasyon)";
+    private const string Arrival = @"(?:giris|arrival|check in|checkin|start|baslangic)";
+    private const string Departure = @"(?:cikis|departure|check out|checkout|end|bitis)";
+
+    private static bool HasOccupancy(string semantic) =>
+        Regex.IsMatch(semantic, $@"\b{Occupied}\b") &&
+        !Regex.IsMatch(semantic, $@"\b(?:not|no|is not) {Occupied}\b|\b{Occupied} (?:false|0|degil|yok)\b");
+
+    private static bool SupportsMarker(string evidence, string kind)
+    {
+        var normalized = SemanticText(evidence);
+        if (!HasOccupancy(normalized)) return false;
+
+        var arrival = Regex.IsMatch(normalized, $@"\b{Arrival}\b");
+        var departure = Regex.IsMatch(normalized, $@"\b{Departure}\b");
+        return kind switch
+        {
+            "giris" => arrival,
+            "cikis" => departure,
+            "dolu_gece" => !arrival && !departure,
+            _ => false
+        };
+    }
+
+    private static bool IsOccupiedApiRecord(string proof, DateOnly start, DateOnly end)
+    {
+        try
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(proof);
+            if (json.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object) return false;
+            var fields = json.RootElement.EnumerateObject().ToList();
+            bool DateField(string pattern, DateOnly date) => fields.Any(x =>
+                Regex.IsMatch(SemanticText(x.Name), pattern) &&
+                x.Value.ValueKind == System.Text.Json.JsonValueKind.String &&
+                (x.Value.GetString() ?? "").StartsWith(date.ToString("yyyy-MM-dd"), StringComparison.Ordinal));
+            if (!DateField($@"\b{Arrival}\b|\bfrom\b", start) ||
+                !DateField($@"\b{Departure}\b|\bto\b", end)) return false;
+
+            return fields.Any(x =>
+            {
+                var key = SemanticText(x.Name);
+                if (x.Value.ValueKind == System.Text.Json.JsonValueKind.True)
+                    return Regex.IsMatch(key, @"^(?:is )?(?:booked|reserved|occupied|blocked|dolu|kapali)$");
+                return x.Value.ValueKind == System.Text.Json.JsonValueKind.String &&
+                    Regex.IsMatch(key, @"^(?:status|state|durum|booking status|reservation status)$") &&
+                    Regex.IsMatch(SemanticText(x.Value.GetString() ?? ""),
+                        @"^(?:booked|reserved|occupied|blocked|dolu|rezerve|bloke|confirmed)$");
+            });
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
+    }
+
+    // AI'ın tarih tablosunu rezervasyon sanması böyle önlenir:
+    // bir hücre işareti aynı ISO tarihli GERÇEK takvim satırında bulunmalıdır.
+    // API aralığı için iki tarih + gerçek doluluk ifadesi aynı literal kayıtta.
+    internal static (List<VillaHamBloke> Blocks, List<VillaHamTakvimIsareti> Markers)
+        ValidateCalendar(IEnumerable<VillaHamBloke> raw,
+            IEnumerable<VillaHamTakvimIsareti> markers, string calendar, string network,
+            List<string> warnings)
+    {
+        var blocks = new List<VillaHamBloke>();
+        var accepted = new List<VillaHamTakvimIsareti>();
+        var lines = calendar.Split('\n').Select(x => x.Split(" | ", StringSplitOptions.None))
+            .Where(x => x.Length == 7 && TryDate(x[0], out _))
+            .GroupBy(x => x[0]).ToDictionary(x => x.Key, x => x.ToList());
+        // Renk tek başına yeterli değil. Ancak görünür lejantta açıkça
+        // Dolu/Rezerve olarak tanımlanan benzersiz renk AI önerisini destekler.
+        var legend = calendar.Split('\n').Where(x => x.StartsWith("LEGEND ITEM | "))
+            .Select(x => x.Split(" | ", StringSplitOptions.None))
+            .Where(x => x.Length == 4).ToList();
+        var occupiedColors = legend.Where(x => Regex.IsMatch(SemanticText(x[1]),
+                @"^(?:dolu|rezerve|booked|reserved|occupied|blocked|kapali)(?: gece| gun| tarih)?$"))
+            .SelectMany(x => Regex.Matches(x[3], @"rgba?\([^)]+\)").Cast<Match>().Select(m => m.Value))
+            .Where(color => color != "rgba(0, 0, 0, 0)" && color != "rgb(255, 255, 255)" &&
+                color != "rgb(0, 0, 0)" &&
+                !legend.Any(x => !Regex.IsMatch(SemanticText(x[1]),
+                    @"^(?:dolu|rezerve|booked|reserved|occupied|blocked|kapali)(?: gece| gun| tarih)?$") &&
+                    x[3].Contains(color, StringComparison.Ordinal)))
+            .Distinct().ToList();
+        var rejected = 0;
+
+        foreach (var mark in markers)
+        {
+            if (mark == null || mark.Tarih == null ||
+                !lines.TryGetValue(mark.Tarih, out var cells))
+            {
+                rejected++;
+                continue;
+            }
+
+            // Class, attributes and child classes; price/text alone is not evidence.
+            var actual = cells.Select(x => string.Join(" ", x[1], x[3], x[4]))
+                .FirstOrDefault(x => SupportsMarker(x, mark.Durum ?? ""));
+            if (actual == null && mark.Durum == "dolu_gece")
+            {
+                var color = occupiedColors.FirstOrDefault(c =>
+                    cells.Any(x => x[6].Contains(c, StringComparison.Ordinal)));
+                if (color != null) actual = "Görünür doluluk lejantıyla eşleşen hücre rengi: " + color;
+            }
+            if (actual == null)
+            {
+                rejected++;
+                continue;
+            }
+
+            accepted.Add(new VillaHamTakvimIsareti
+            {
+                Tarih = mark.Tarih,
+                Durum = mark.Durum,
+                Kanit = VillaGuvenliWebService.Clip(actual, 700)
+            });
+        }
+
+        // Kaynak tekil doluluk hücrelerini açıkça gösteriyorsa AI bir hücreyi
+        // atlamış olsa bile semantik işaretleri koru. Renk/disabled tek başına değil.
+        foreach (var day in lines)
+        {
+            foreach (var kind in new[] { "giris", "cikis", "dolu_gece" })
+            {
+                if (accepted.Any(x => x.Tarih == day.Key && x.Durum == kind)) continue;
+                var actual = day.Value.Select(x => string.Join(" ", x[1], x[3], x[4]))
+                    .FirstOrDefault(x => SupportsMarker(x, kind));
+                if (actual == null) continue;
+                accepted.Add(new VillaHamTakvimIsareti
+                {
+                    Tarih = day.Key,
+                    Durum = kind,
+                    Kanit = VillaGuvenliWebService.Clip(actual, 700)
+                });
+            }
+        }
+
+        // API verisi yalnız JSON ağ bağlamından gelir. Aynı kaynakta iki
+        // tarih ve pozitif doluluk işareti yoksa fiyat aralığını bloke yapma.
+        static string Flat(string value) => Regex.Replace(value, @"\s+", " ").Trim();
+        var flatNetwork = Flat(network);
+        foreach (var row in raw)
+        {
+            var proof = Flat(row?.Kanit ?? "");
+            if (row == null || !TryDate(row.BaslangicTarihi, out var a) ||
+                !TryDate(row.BitisTarihi, out var b) ||
+                proof.Length == 0 || proof.Length > 2800 ||
+                !flatNetwork.Contains(proof, StringComparison.Ordinal) ||
+                !proof.Contains(a.ToString("yyyy-MM-dd"), StringComparison.Ordinal) ||
+                !proof.Contains(b.ToString("yyyy-MM-dd"), StringComparison.Ordinal) ||
+                !IsOccupiedApiRecord(proof, a, b))
+            {
+                rejected++;
+                continue;
+            }
+            blocks.Add(row);
+        }
+
+        if (rejected > 0)
+            warnings.Add($"V9: {rejected} takvim önerisi bağımsız doluluk kanıtı bulunmadığı için atlandı; fiyat dönemleri bloke yapılmadı.");
+        return (blocks, accepted);
     }
 
     internal static List<VillaBlokeDonemi> NormalizeBlocks(IEnumerable<VillaHamBloke> raw,
@@ -397,14 +597,14 @@ internal static class VillaDonemVeri
             });
         }
         if (rejected > 0)
-            warnings.Add($"V8: {rejected} belirsiz/çelişkili veya eşleşmeyen takvim işareti/aralığı atlandı.");
+            warnings.Add($"V9: {rejected} belirsiz/çelişkili veya eşleşmeyen takvim işareti/aralığı atlandı.");
         var result = MergeBlocks(rows.Where(x => x.BitisTarihi > today)
             .Select(x => new VillaBlokeDonemi
             {
                 BaslangicTarihi = x.BaslangicTarihi < today ? today : x.BaslangicTarihi,
                 BitisTarihi = x.BitisTarihi, Kanit = x.Kanit
             }));
-        if (result.Count > 200) warnings.Add("V8: Bloke önizlemesi 200 dönem ile sınırlı.");
+        if (result.Count > 200) warnings.Add("V9: Bloke önizlemesi 200 dönem ile sınırlı.");
         return result.Take(200).ToList();
     }
 
