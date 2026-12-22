@@ -1,8 +1,19 @@
+using System.ComponentModel.DataAnnotations;
+
 namespace api_kiralama.Models;
 
 public class Emlak
 {
     public int Id { get; set; }
+
+    [MaxLength(2048)]
+    public string? OtomasyonKaynakUrl { get; set; }
+
+    [MaxLength(2048)]
+    public string? OtomasyonFiyatKaynakUrl { get; set; }
+
+    [MaxLength(200)]
+    public string? OtomasyonDriveKlasorId { get; set; }
     public int? EmlakSahibiId { get; set; }
     public EmlakTipi EmlakTipi { get; set; }
     public int BolgeId { get; set; }

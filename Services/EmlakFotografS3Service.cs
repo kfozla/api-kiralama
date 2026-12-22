@@ -149,9 +149,17 @@ public class EmlakFotografS3Service
 
     public async Task<List<EmlakFotografResponse>> UploadAsync(
         int emlakId,
-        List<IFormFile> files)
+        List<IFormFile> files,
+        string? aktarimHash = null)
     {
         await EnsureEmlakExistsAsync(emlakId);
+
+        if (aktarimHash != null &&
+            (files == null || files.Count != 1 || aktarimHash.Length != 64 ||
+             !aktarimHash.All(Uri.IsHexDigit)))
+        {
+            throw new ArgumentException("Fotoğraf aktarım anahtarı geçersiz.");
+        }
 
         if (files == null ||
             files.Count == 0 ||
@@ -184,7 +192,12 @@ public class EmlakFotografS3Service
         {
             foreach (var (file, extension) in validated)
             {
-                var objectKey = GetObjectKey(emlakId, extension);
+                var objectKey = aktarimHash == null
+                    ? GetObjectKey(emlakId, extension)
+                    : $"emlaklar/{emlakId}/drive-{aktarimHash.ToLowerInvariant()}{extension}";
+
+                if (aktarimHash != null && existing.Any(f => f.DosyaYolu == objectKey))
+                    continue;
 
                 await using var stream = file.OpenReadStream();
 

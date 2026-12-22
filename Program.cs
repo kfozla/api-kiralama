@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Amazon;
 using Amazon.S3;
 using api_kiralama.Hubs;
+using api_kiralama.Services.VillaOtomasyon;
 using Microsoft.AspNetCore.DataProtection;
 
 namespace api_kiralama;
@@ -233,6 +234,8 @@ public class Program
         builder.Services.AddScoped<EmlakTopluFiyatService>();
         builder.Services.AddScoped<EmlakTopluDuzenlemeService>();
         builder.Services.AddScoped<EmlakTopluTakvimService>();
+        
+        builder.Services.AddVillaOtomasyon();
 
 
 
