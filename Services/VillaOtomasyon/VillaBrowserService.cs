@@ -74,6 +74,23 @@ public class VillaBrowserService
         var requestCount = 0;
         long totalBytes = 0;
         var blockedCount = 0;
+        var diagnostics = new ConcurrentDictionary<string, int>();
+        var pins = new ConcurrentDictionary<string, byte>();
+        var occupied = new HashSet<string>();
+        var calendarSignals = new HashSet<string>();
+        var debug = _configuration.GetValue<bool>("VillaOtomasyon:Browser:Debug");
+
+        void Record(IRequest request, string reason)
+        {
+            if (!debug || !Uri.TryCreate(request.Url, UriKind.Absolute, out var uri))
+                return;
+
+            // Sorgu, cookie, token, gövde ve müşteri bilgisi yok.
+            // Host + yöntem + kaynak türü + sonuç, hangi isteğin engellendiğini gösterir.
+            var key = $"{request.Method} {uri.IdnHost} {request.ResourceType}: {reason}";
+            if (diagnostics.Count < 100 || diagnostics.ContainsKey(key))
+                diagnostics.AddOrUpdate(key, 1, (_, count) => count + 1);
+        }
 
         using var playwright = await Playwright.CreateAsync();
 
@@ -128,13 +145,33 @@ public class VillaBrowserService
             {
                 var request = route.Request;
 
-                if (token.IsCancellationRequested ||
-                    Interlocked.Increment(ref requestCount) > 120 ||
-                    Interlocked.Read(ref totalBytes) >= 16 * 1024 * 1024 ||
-                    request.Method != "GET" ||
-                    !TryValidateResource(request.Url, origin, resourceHosts, out var target) ||
-                    request.ResourceType is not ("document" or "script" or "stylesheet" or "xhr" or "fetch"))
+                // Harita isteği engellense de URL'deki açık pin okunabilir.
+                // Bu istek hiçbir şekilde Yandex'e iletilmez.
+                if (info)
                 {
+                    var marker = VillaKaynakVeri.MapEvidence(request.Url, origin);
+                    if (marker != null)
+                        pins.TryAdd(marker, 0);
+                }
+
+                var reason = token.IsCancellationRequested ? "timeout" :
+                    Interlocked.Increment(ref requestCount) > 120 ? "istek limiti" :
+                    Interlocked.Read(ref totalBytes) >= 16 * 1024 * 1024 ? "byte limiti" :
+                    request.Method != "GET" ? "GET dışı yöntem engellendi" :
+                    request.ResourceType is not ("document" or "script" or "stylesheet" or "xhr" or "fetch")
+                        ? "kaynak türü engellendi" : null;
+
+                if (reason != null)
+                {
+                    Record(request, reason);
+                    Interlocked.Increment(ref blockedCount);
+                    await route.AbortAsync();
+                    return;
+                }
+
+                if (!TryValidateResource(request.Url, origin, resourceHosts, out var target))
+                {
+                    Record(request, "host veya URL güvenlik kontrolü");
                     Interlocked.Increment(ref blockedCount);
                     await route.AbortAsync();
                     return;
@@ -146,6 +183,7 @@ public class VillaBrowserService
 
                 if (!sameHost && request.ResourceType is not ("script" or "stylesheet"))
                 {
+                    Record(request, "harici belge veya veri engellendi");
                     Interlocked.Increment(ref blockedCount);
                     await route.AbortAsync();
                     return;
@@ -155,6 +193,7 @@ public class VillaBrowserService
                 if (request.ResourceType == "document" &&
                     target.AbsoluteUri != origin.AbsoluteUri)
                 {
+                    Record(request, "başka sayfaya navigasyon engellendi");
                     Interlocked.Increment(ref blockedCount);
                     await route.AbortAsync();
                     return;
@@ -179,6 +218,7 @@ public class VillaBrowserService
 
                 if (!response.IsSuccessStatusCode)
                 {
+                    Record(request, "HTTP " + (int)response.StatusCode);
                     Interlocked.Increment(ref blockedCount);
                     await route.AbortAsync();
                     return;
@@ -194,12 +234,29 @@ public class VillaBrowserService
                 }
 
                 var mediaType = response.Content.Headers.ContentType?.MediaType ?? "";
-                if (sameHost && (request.ResourceType is "xhr" or "fetch") &&
-                    (mediaType.Contains("json", StringComparison.OrdinalIgnoreCase) ||
-                     mediaType == "text/plain"))
+                Record(request, "HTTP " + (int)response.StatusCode);
+
+                if (sameHost && (request.ResourceType is "xhr" or "fetch"))
                 {
-                    CaptureJson(bytes, target.AbsolutePath, info, calendar,
+                    // Bazı takvim uçları JSON'u text/html olarak döndürüyor.
+                    var captured = CaptureJson(bytes, target, origin, info, calendar,
                         networkData, ref capturedChars);
+                    Record(request, captured ? "ilgili JSON yakalandı" : "ilgili JSON yok");
+
+                    // JSON olmayan, gerçek HTML takvim parçası.
+                    if (!captured && calendar && mediaType == "text/html" &&
+                        bytes.Length <= 128 * 1024)
+                    {
+                        var fragment = Encoding.UTF8.GetString(bytes);
+                        var document = new AngleSharp.Html.Parser.HtmlParser().ParseDocument(fragment);
+                        var facts = string.Join("\n", VillaKaynakVeri.CalendarCells(document));
+                        if (facts.Length > 0 &&
+                            Interlocked.Add(ref capturedChars, facts.Length) <= 30_000)
+                        {
+                            networkData.Enqueue(facts);
+                            Record(request, "takvim HTML geceleri yakalandı");
+                        }
+                    }
                 }
 
                 // Sadece güvenli response başlıkları aktarılır. Yönlendirme / cookie yok.
@@ -224,6 +281,7 @@ public class VillaBrowserService
             catch (Exception)
             {
                 // Route callback async void olabileceği için istisna dışarı taşmamalı.
+                Record(route.Request, "okuma/istek hatası");
                 Interlocked.Increment(ref blockedCount);
                 try { await route.AbortAsync(); } catch { }
             }
@@ -240,11 +298,22 @@ public class VillaBrowserService
         var output = new StringBuilder();
         await Task.Delay(1200, token);
 
+        if (info)
+        {
+            var mapLocator = page.Locator(
+                "a[href*='yandex' i], iframe[src*='yandex' i], [id*='map' i], [class*='map-widget' i]").First;
+            if (await mapLocator.CountAsync() > 0)
+            {
+                try { await mapLocator.ScrollIntoViewIfNeededAsync(new() { Timeout = 1500 }); }
+                catch (PlaywrightException) { }
+            }
+        }
+
         // Lazy-load edilen takvim olursa görünür hale getir.
         if (calendar)
         {
             var calendarLocator = page.Locator(
-                ".fc, .ui-datepicker, .flatpickr-calendar, .daterangepicker, [data-calendar], [id*='calendar' i], [id*='takvim' i]").First;
+                ".fc, .ui-datepicker, .flatpickr-calendar, .daterangepicker, [data-calendar], [id*='calendar' i], [id*='takvim' i], [class*='calendar' i], [class*='takvim' i], [id*='availability' i], [class*='availability' i]").First;
 
             if (await calendarLocator.CountAsync() > 0)
             {
@@ -254,6 +323,34 @@ public class VillaBrowserService
         }
 
         await Task.Delay(900, token);
+
+        if (info)
+        {
+            // Yandex JS API'nin dinamik "haritada aç" düğmesi; genel link,
+            // form veya rezervasyon butonuna tıklanmaz. Dış istek route'da engellenir.
+            var mapOpen = page.Locator(
+                "[class*='gotoymaps' i] a:visible, a[href*='yandex.com.tr/maps' i]:visible, " +
+                "a[href*='yandex.ru/maps' i]:visible, a[href*='yandex.com/maps' i]:visible").First;
+
+            if (await mapOpen.CountAsync() > 0)
+            {
+                var href = await mapOpen.GetAttributeAsync("href");
+                var marker = VillaKaynakVeri.MapEvidence(href, origin);
+                if (marker != null)
+                    pins.TryAdd(marker, 0);
+                else if (await mapOpen.GetAttributeAsync("target") == "_blank" &&
+                    (string.IsNullOrWhiteSpace(href) || href.StartsWith("https://yandex.", StringComparison.OrdinalIgnoreCase)))
+                {
+                    // Sayfanın dışına çıkmadan popup hedefi route callback'te gözlemlenir.
+                    try
+                    {
+                        await mapOpen.ClickAsync(new() { Timeout = 1500, NoWaitAfter = true });
+                        await Task.Delay(400, token);
+                    }
+                    catch (PlaywrightException) { }
+                }
+            }
+        }
 
         // Gerçek DOM'dan ilk görünümü al. HTML 3 MiB ile sınırlı.
         var html = await page.EvaluateAsync<string>(
@@ -272,6 +369,23 @@ public class VillaBrowserService
                     break;
 
                 var snapshot = await page.EvaluateAsync<string>(CalendarSnapshot).WaitAsync(token);
+
+                // Her ayın gerçek DOM'u yeniden ayrıştırılır. Yalnızca açık dolu
+                // tarihleri aylar değiştikçe topla; son aya ait HTML ile yetinme.
+                var monthHtml = await page.EvaluateAsync<string>(
+                    "() => document.documentElement.outerHTML.slice(0, 3000000)").WaitAsync(token);
+                var monthDoc = new AngleSharp.Html.Parser.HtmlParser().ParseDocument(monthHtml);
+                foreach (var night in VillaKaynakVeri.CalendarCells(monthDoc))
+                    occupied.Add(night);
+
+                if (debug)
+                {
+                    // Yalnızca CSS sınıf adları, tarih hücresi türleri ve sayım.
+                    var signal = await page.EvaluateAsync<string>(CalendarDiagnostics)
+                        .WaitAsync(token);
+                    if (!string.IsNullOrWhiteSpace(signal))
+                        calendarSignals.Add(signal);
+                }
 
                 if (!string.IsNullOrWhiteSpace(snapshot) && output.Length < 90_000)
                     output.AppendLine("Rendered calendar DOM:\n" + snapshot);
@@ -301,7 +415,8 @@ public class VillaBrowserService
 
         // Ağdan elde edilen veri önce gelsin; DOM uzun olsa da kaybolmasın.
         var network = string.Join("\n", networkData.Distinct());
-        var text = network + "\n" + output.ToString();
+        var factsText = string.Join("\n", pins.Keys.Concat(occupied).Distinct());
+        var text = factsText + "\n" + network + "\n" + output.ToString();
         var warnings = new List<string>
         {
             "Playwright ile dinamik DOM ve izinli GET veri istekleri incelendi; takvimin tüm ayları/doğruluğu garanti edilmez."
@@ -309,6 +424,15 @@ public class VillaBrowserService
 
         if (blockedCount > 0)
             warnings.Add("Bazı tarayıcı kaynakları yöntem, host veya güvenlik sınırları nedeniyle okunmadı.");
+
+        if (debug)
+        {
+            warnings.Add($"DEBUG: tarayıcı pin={pins.Count}, DOM dolu gece={occupied.Count}, JSON/parça={networkData.Count}, istek={requestCount}.");
+            foreach (var signal in calendarSignals.Take(4))
+                warnings.Add("DEBUG takvim: " + signal);
+            foreach (var item in diagnostics.OrderByDescending(x => x.Value).Take(30))
+                warnings.Add($"DEBUG: {item.Key} ({item.Value})");
+        }
 
         return (text[..Math.Min(text.Length, 85_000)], warnings);
     }
@@ -331,38 +455,80 @@ public class VillaBrowserService
         return true;
     }
 
-    private static void CaptureJson(
-        byte[] bytes, string path, bool info, bool calendar,
+    private static bool CaptureJson(
+        byte[] bytes, Uri target, Uri origin, bool info, bool calendar,
         ConcurrentQueue<string> output, ref int totalChars)
     {
         if (bytes.Length > 64 * 1024)
-            return;
+            return false;
 
         try
         {
             using var json = JsonDocument.Parse(bytes);
             var data = JsonSerializer.Serialize(json.RootElement);
 
-            // Array olarak gelen explicit dolu tarih endpoint'leri de desteklenir.
-            // URL query veya kimlik bilgisi AI'a iletilmez.
-            var value = "Public GET " + path + ": " + data;
+            // JSON içeriği mevcut hassas veri filtresinden geçmeli.
+            var value = "Public GET data: " + data;
 
             if (!VillaGuvenliWebService.RelevantBrowserData(value, info, calendar))
-                return;
+                return false;
+
+            // URL'si açıkça aynı villa slug'ını taşıyan istekte yalnızca
+            // isimli, ISO tarihli açık dolu gece dizileri otomatik alınır.
+            // Genel/başka villa isteklerinin ham verisi yalnızca tanı amaçlıdır.
+            if (calendar)
+            {
+                var slug = origin.Segments.LastOrDefault()?.Trim('/');
+                var scoped = !string.IsNullOrEmpty(slug) &&
+                    (target.Segments.Any(x => x.Trim('/').Equals(slug, StringComparison.OrdinalIgnoreCase)) ||
+                     Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(target.Query)
+                        .Values.Any(x => x.Any(v => string.Equals(v, slug, StringComparison.OrdinalIgnoreCase))));
+                if (scoped)
+                    value = string.Join("\n", VillaKaynakVeri.CalendarArrays(data).Distinct()) +
+                        "\n" + value;
+            }
 
             if (Interlocked.Add(ref totalChars, value.Length) <= 30_000)
+            {
                 output.Enqueue(value);
+                return true;
+            }
         }
         catch (JsonException) { }
         catch (RegexMatchTimeoutException) { }
+
+        return false;
     }
 
     // Tarih, sınıf ve erişilebilirlik etiketleri birlikte okunur.
     // 'disabled' tek başına doluluk sayılmaz; bunu analiz prompt'u da zorunlu tutar.
+    private const string CalendarDiagnostics = """
+        () => {
+            const roots = Array.from(document.querySelectorAll(
+              '.fc,.ui-datepicker,.flatpickr-calendar,.daterangepicker,[data-calendar],[id*="calendar" i],[class*="calendar" i],[id*="takvim" i],[class*="takvim" i],[class*="availability" i]'
+            )).filter(x => x.getClientRects().length).slice(0, 20);
+            const cells = new Set(roots.flatMap(x => Array.from(x.querySelectorAll(
+                'td,[data-date],[data-day],[datetime],[aria-label]')).slice(0, 250)));
+            const classes = new Map();
+            let dated = 0;
+            for (const el of cells) {
+                if (el.hasAttribute('data-date') || el.hasAttribute('datetime') ||
+                    el.hasAttribute('data-day')) dated++;
+                for (const cls of el.classList) {
+                    if (/^[a-zA-Z][a-zA-Z0-9_-]{1,44}$/.test(cls))
+                        classes.set(cls, (classes.get(cls)||0)+1);
+                }
+            }
+            return 'roots=' + roots.length + ', cells=' + cells.size + ', dates=' + dated +
+                ', classes=' + Array.from(classes).sort((a,b)=>b[1]-a[1])
+                  .slice(0,24).map(([c,n])=>c+':'+n).join(',');
+        }
+        """;
+
     private const string CalendarSnapshot = """
         () => {
             const roots = Array.from(document.querySelectorAll(
-                '.fc,.ui-datepicker,.flatpickr-calendar,.daterangepicker,[data-calendar],[id*="calendar" i],[id*="takvim" i]'
+                '.fc,.ui-datepicker,.flatpickr-calendar,.daterangepicker,[data-calendar],[id*="calendar" i],[id*="takvim" i],[class*="calendar" i],[class*="takvim" i],[id*="availability" i],[class*="availability" i]'
             )).filter(x => x.getClientRects().length).slice(0, 8);
             return roots.map(root => {
                 const heading = root.querySelector(
