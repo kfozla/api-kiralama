@@ -28,16 +28,16 @@ public class VillaBrowserService
     public bool Enabled =>
         _configuration.GetValue<bool>("VillaOtomasyon:Browser:Enabled");
 
-    public async Task<(string Text, List<string> Warnings)> ReadAsync(
+    public async Task<(string Text, string PriceText, string CalendarText, string NetworkText, List<string> Warnings)> ReadAsync(
         string url, bool info, bool calendar, CancellationToken ct)
     {
         var warnings = new List<string>();
 
         if (!Enabled)
-            return ("", new() { "Playwright dinamik analiz kapalı." });
+            return ("", "", "", "", new() { "Playwright dinamik analiz kapalı." });
 
         if (!await Slots.WaitAsync(0, ct))
-            return ("", new() { "Playwright meşgul; statik analiz korundu." });
+            return ("", "", "", "", new() { "Playwright meşgul; statik analiz korundu." });
 
         try
         {
@@ -48,7 +48,7 @@ public class VillaBrowserService
                 HttpRequestException or InvalidOperationException or IOException))
         {
             warnings.Add("Playwright dinamik analiz tamamlanamadı; ilk analiz korundu. Chromium kurulumu, sandbox ve süre sınırını kontrol edin.");
-            return ("", warnings);
+            return ("", "", "", "", warnings);
         }
         finally
         {
@@ -56,7 +56,7 @@ public class VillaBrowserService
         }
     }
 
-    private async Task<(string Text, List<string> Warnings)> ReadCoreAsync(
+    private async Task<(string Text, string PriceText, string CalendarText, string NetworkText, List<string> Warnings)> ReadCoreAsync(
         string url, bool info, bool calendar, CancellationToken ct)
     {
         var origin = _web.ValidateUrl(url);
@@ -71,6 +71,8 @@ public class VillaBrowserService
         var data = new ConcurrentQueue<(string Kind, string Label, string Text)>();
         var diagnostics = new ConcurrentDictionary<string, int>();
         var pins = new ConcurrentDictionary<string, byte>();
+        var priceSnapshots = new List<string>();
+        var datedCalendar = new List<string>();
         var seen = new ConcurrentDictionary<string, byte>();
         long totalBytes = 0;
         long capturedBytes = 0;
@@ -257,6 +259,22 @@ public class VillaBrowserService
         {
             try
             {
+                // Fiyat dönemi metnini DOM'un görünür satır sonlarıyla ayrı tut.
+                // Takvimi ilerletirken metin tablosu yeniden AI'a karışmasın.
+                if (label is "initial" or "final")
+                {
+                    var priceVisible = await page.EvaluateAsync<string>(
+                        "() => (document.body?.innerText || '').slice(0, 1500000)").WaitAsync(token);
+                    priceSnapshots.Add(VillaGuvenliWebService.Redact(priceVisible));
+                }
+
+                if (calendar)
+                {
+                    var compact = await page.EvaluateAsync<string>(DatedCalendarSnapshot).WaitAsync(token);
+                    if (!string.IsNullOrWhiteSpace(compact) && !datedCalendar.Contains(compact))
+                        datedCalendar.Add(VillaGuvenliWebService.Redact(compact));
+                }
+
                 var html = await page.EvaluateAsync<string>(
                     "() => document.documentElement.outerHTML.slice(0, 8000000)").WaitAsync(token);
                 var visible = VillaGuvenliWebService.DescribeHtml(html, origin, 65_000);
@@ -389,7 +407,7 @@ public class VillaBrowserService
             warnings.Add("Bazı büyük ağ kaynakları model bağlam bütçesine göre kısaltıldı.");
         if (Interlocked.Read(ref totalBytes) >= maxBytes)
             warnings.Add("Tarayıcı toplam byte bütçesi doldu; kısmi kaynaklar kullanıldı.");
-        warnings.Add($"V5: {allowed} HTTP GET denemesi, {records.Length} benzersiz metin kaynağı toplandı. Veri çıkarımı önizlemedir.");
+        warnings.Add($"V6: {allowed} HTTP GET denemesi, {records.Length} benzersiz metin kaynağı toplandı. Veri çıkarımı önizlemedir.");
         if (debug)
         {
             warnings.Add($"DEBUG: ağ={records.Count(x => x.Kind == "NETWORK")}, script={records.Count(x => x.Kind == "SCRIPT")}, DOM={records.Count(x => x.Kind == "DOM")}, takvim={records.Count(x => x.Kind == "CALENDAR")}, atlanan={skipped}, byte={totalBytes}.");
@@ -397,7 +415,29 @@ public class VillaBrowserService
                 warnings.Add($"DEBUG: {item.Key} ({item.Value})");
         }
 
-        return (result.ToString(), warnings);
+        // Aynı DOM'a ait initial/final ayrı tutulur, fiyat satırları ortadan
+        // kırpılmasın. Dated calendar ayrı bütçesi nedeniyle genel JS ile yarışmaz.
+        var priceText = string.Join("\n\n--- PRICE SNAPSHOT ---\n", priceSnapshots.Distinct());
+        var calendarBudget = Math.Clamp(_configuration.GetValue("VillaOtomasyon:Source:CalendarChars", 220_000), 60_000, 600_000);
+        var calendarText = new StringBuilder();
+        foreach (var month in datedCalendar)
+        {
+            if (month.Length + calendarText.Length + 1 > calendarBudget)
+            {
+                warnings.Add("V6: tarihli takvim bağlamı doldu; son görüntüler atlandı.");
+                break;
+            }
+            calendarText.AppendLine(month);
+        }
+
+        var network = new StringBuilder();
+        var networkUsed = new Dictionary<int, int>();
+        AddGroup(network, records, Enumerable.Range(0, records.Length).Where(i => records[i].Kind == "NETWORK").ToArray(),
+            Math.Clamp(_configuration.GetValue("VillaOtomasyon:Source:NetworkChars", 180_000), 30_000, 600_000),
+            networkUsed);
+
+        warnings.Add($"V6: {datedCalendar.Count} ayrı tarihli takvim görüntüsü, {priceSnapshots.Count} fiyat metni görüntüsü.");
+        return (result.ToString(), priceText, calendarText.ToString(), network.ToString(), warnings);
     }
 
     private static void AddGroup(StringBuilder output,
@@ -426,6 +466,104 @@ public class VillaBrowserService
             used[index] = Math.Min(item.Text.Length, share - label.Length - 1);
         }
     }
+
+    // Sınıflar ve lejant ham kanıttır: bu JS tek başına doluluk kararı vermez.
+    // Özellikle React Date Range'de gün sayısı ay/yıl ile eşleştirilir.
+    private const string DatedCalendarSnapshot = """
+        () => {
+          const norm = s => String(s || '').toLocaleLowerCase('tr-TR')
+            .normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ı/g,'i').trim();
+          const names = ['ocak','subat','mart','nisan','mayis','haziran','temmuz','agustos','eylul','ekim','kasim','aralik'];
+          const en = ['january','february','march','april','may','june','july','august','september','october','november','december'];
+          const trShort = ['oca','sub','mar','nis','may','haz','tem','agu','eyl','eki','kas','ara'];
+          const pad = n => String(n).padStart(2,'0');
+          const date = (y,m,d) => {
+            y=Number(y);m=Number(m);d=Number(d);
+            if(y<1900||y>2200||m<1||m>12||d<1||d>31) return null;
+            const t=new Date(Date.UTC(y,m-1,d));
+            return t.getUTCFullYear()===y && t.getUTCMonth()===m-1 && t.getUTCDate()===d
+              ? y+'-'+pad(m)+'-'+pad(d) : null;
+          };
+          const monthNo = s => {
+            const n=norm(s); let i=names.indexOf(n);
+            if(i<0)i=trShort.indexOf(n);
+            if(i<0)i=en.indexOf(n);
+            if(i<0)i=en.findIndex(x=>x.slice(0,3)===n);
+            return i<0?null:i+1;
+          };
+          const monthYear = s => {
+            const words=norm(s).split(/[^a-z0-9]+/).filter(Boolean);
+            const y=words.find(x=>/^(19|20|21|22)\d{2}$/.test(x));
+            const m=words.map(monthNo).find(x=>x!==null);
+            return y&&m?[Number(y),m]:null;
+          };
+          const parseDate = s => {
+            const v=String(s||'');
+            let a=v.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b|^(\d{4})-(\d{1,2})-(\d{1,2})T/);
+            if(a)return date(a[1]||a[4],a[2]||a[5],a[3]||a[6]);
+            a=norm(v).match(/\b(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{4})\b/);
+            if(a)return date(a[3],a[2],a[1]);
+            const p=monthYear(v);
+            if(!p)return null;
+            const d=norm(v).split(/[^a-z0-9]+/).find(x=>/^\d{1,2}$/.test(x));
+            return d?date(p[0],p[1],d):null;
+          };
+          const roots=[...document.querySelectorAll(
+            '.rdrMonth,.ui-datepicker-group,.ui-datepicker,.flatpickr-calendar,.fc,.daterangepicker .calendar-table,[data-calendar],[class*="calendar" i],[class*="availability" i],[class*="takvim" i]'
+          )].filter(x=>x.getClientRects().length);
+          const specific=roots.filter(x=>x.matches('.rdrMonth,.ui-datepicker-group,.ui-datepicker,.flatpickr-calendar,.fc,.daterangepicker .calendar-table'));
+          const selected=specific.length?specific:roots.filter(x=>!roots.some(y=>y!==x&&x.contains(y)));
+          const results=[];
+          const legend=[];
+          const uniq=new Set();
+          for(const root of selected.slice(0,30)){
+            const h=root.querySelector('.rdrMonthName,.ui-datepicker-title,.flatpickr-current-month,.fc-toolbar-title,th.month,[class*="monthName" i],[class*="month-title" i]');
+            let heading=h?.innerText||'';
+            if(h){
+              for(const input of h.querySelectorAll('input,select')) heading+=' '+(input.value||'');
+            }
+            const my=monthYear(heading);
+            let candidates=[...root.querySelectorAll('.rdrDay,.flatpickr-day,td[data-date],td, [data-date], [data-day], time[datetime]')];
+            // Üst hücre zaten seçildiyse alt hücreyi tekrar okuma.
+            candidates=candidates.filter(x=>!candidates.some(y=>y!==x&&y.contains(x)));
+            for(const el of candidates.slice(0,250)){
+              const cls=String(el.className||'');
+              if(/rdrDayPassive|flatpickr-day.*(prevMonthDay|nextMonthDay)|ui-datepicker-other-month|fc-day-other/i.test(cls))continue;
+              let iso=null;
+              for(const attr of ['data-date','data-day','data-full-date','datetime','aria-label','title']){
+                iso=parseDate(el.getAttribute(attr));
+                if(iso)break;
+              }
+              const num=el.querySelector('.rdrDayNumber')?.innerText||el.querySelector('a')?.innerText||el.innerText||'';
+              const day=String(num).trim().match(/^\s*(\d{1,2})(?:\s|$)/);
+              if(!iso && day && el.hasAttribute('data-year') && el.hasAttribute('data-month') && el.closest('.ui-datepicker'))
+                iso=date(el.getAttribute('data-year'),Number(el.getAttribute('data-month'))+1,day[1]);
+              if(!iso && my && day)iso=date(my[0],my[1],day[1]);
+              if(!iso)continue;
+              const attributes=[...el.attributes].filter(a=>a.name==='title'||a.name==='aria-label'||a.name==='aria-disabled'||a.name.startsWith('data-'))
+                .map(a=>a.name+'='+a.value.slice(0,100)).join(';');
+              const children=[...el.querySelectorAll('[class],[title],[aria-label]')].slice(0,12)
+                .map(x=>[typeof x.className==='string'?x.className:'',x.getAttribute('title')||'',x.getAttribute('aria-label')||''].filter(Boolean).join(':'))
+                .filter(Boolean).join(';');
+              const style=getComputedStyle(el);
+              const marks=[...el.querySelectorAll('span,div')].slice(0,12).map(x=>{
+                const cs=getComputedStyle(x);
+                return cs.backgroundColor==='rgba(0, 0, 0, 0)'&&cs.backgroundImage==='none'?'':String(x.className||'')+':'+cs.backgroundColor+':'+cs.backgroundImage.slice(0,120);
+              }).filter(Boolean).join(';');
+              const row=[iso,cls,el.disabled?'disabled':'',attributes,
+                  children,(el.innerText||'').trim().replace(/\s+/g,' ').slice(0,90),
+                  'bg='+style.backgroundColor+'; image='+style.backgroundImage.slice(0,120)+'; children='+marks].join(' | ');
+              if(!uniq.has(row)){uniq.add(row);results.push(row);}
+            }
+          }
+          for(const el of document.querySelectorAll('span,small,li,label')){
+            const t=(el.innerText||'').trim();
+            if(t.length>0&&t.length<70&&/^(dolu|kapalı|kapali|müsait|musait|rezerve|giriş|çıkış|check.?in|check.?out|booked|available|unavailable|reserved)/i.test(t))
+              legend.push(t+' | '+String(el.className||'')+' | '+getComputedStyle(el).backgroundColor+' | parent='+String(el.parentElement?.className||''));
+          }
+          return 'LEGEND: '+[...new Set(legend)].slice(0,50).join('\n')+'\nISO DATE | CLASS | STATUS | ATTRIBUTES | CHILD CLASSES | TEXT | COLOR\n'+results.join('\n');
+        }
+        """;
 
     private const string CalendarSnapshot = """
         () => {
