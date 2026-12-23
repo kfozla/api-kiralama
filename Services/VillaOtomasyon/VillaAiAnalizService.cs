@@ -542,6 +542,14 @@ public class VillaAiAnalizService
         result.Uyarilar = warnings.Append("V11: sonuçlar düzenlenebilir önizlemedir; kaydetmeden önce doğrulayın.")
             .Distinct().ToList();
         result.AnalizUtc = DateTime.UtcNow;
+        // Analizden gelen fiyatların bitiş tarihini
+        // son fiyatlandırılan güne dönüştür.
+        foreach (var fiyat in result.Fiyatlar)
+        {
+            fiyat.BitisTarihi = fiyat.BitisTarihi.AddDays(-1);
+        }
+
+        result.AnalizUtc = DateTime.UtcNow;
         return result;
     }
 
