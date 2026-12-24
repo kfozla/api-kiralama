@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
@@ -6,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace api_kiralama.Services.AiSatis;
 
-public sealed class SatisMotoru(AppDbContext db, INiyetOkuyucu ai, VillaTeklifServisi teklifler)
+public sealed partial class SatisMotoru(AppDbContext db, INiyetOkuyucu ai, VillaTeklifServisi teklifler)
 {
     private static readonly CultureInfo Tr = CultureInfo.GetCultureInfo("tr-TR");
     public static DateOnly Bugun => DateOnly.FromDateTime(
@@ -21,152 +22,153 @@ public sealed class SatisMotoru(AppDbContext db, INiyetOkuyucu ai, VillaTeklifSe
         new("Görüşmeyi ekibimize aktarıyorum. Temsilcimiz buradan devam edecek.", Devir: neden);
 
     public async Task<Yanit> Isle(Hafiza h, string mesaj, string? waNo, SatisAyarlari ayar,
-        CancellationToken ct)
+        CancellationToken ct, IReadOnlyList<Satir>? gecmis = null)
     {
-        string text = Duz(mesaj).TrimEnd('!', '.', '?');
+        var text = Duz(mesaj).TrimEnd('!', '.', '?');
         if (mesaj.Length > 1800 || Regex.IsMatch(text,
-            @"\b(temsilci\w*|insan|yetkili\w*|şikayet\w*|sikayet\w*|iptal\w*|pazarlik|acil|personel\w*)\b"))
+            @"\b(temsilci\w*|insan|yetkili\w*|şikayet\w*|sikayet\w*|acil|personel\w*)\b"))
             return Devret("Personel talebi");
 
-        if (text is "merhaba" or "selam" or "merhabalar" or "sa")
-            return new(ayar.Karsilama + "\nBir personele ulaşmak için “temsilci” yazabilirsiniz.");
-
-        if (h.Asama == "Onay" && OnayMi(mesaj))
+        if (OnayMi(mesaj))
         {
+            if (h.Asama != "Onay") return new("Önce güncel bir rezervasyon özeti hazırlayalım. Hangi villa için ilerleyelim?");
             if (!ayar.RezervasyonAc || h.Secim == null || h.Telefon == null ||
                 h.AdSoyad == null || h.KayitId != null || h.SonOnayUtc == null)
                 return Devret("Onay bilgisi eksik");
-            if (DateTime.UtcNow >= h.SonOnayUtc)
-                return await Ozet(h, ct);
+            if (DateTime.UtcNow >= h.SonOnayUtc) return await Ozet(h, ct);
             return new("Rezervasyon talebi", Kaydet: true);
         }
 
         if (text is "vazgeç" or "vazgeçtim" or "hayir")
         {
-            h.Temizle();
-            h.Asama = "Teklif";
+            h.OnayiKapat();
+            h.Asama = h.Secenekler.Count == 0 ? "Bilgi" : "Teklif";
             return new("Yeni talep oluşturmadım. Başka bir villa veya tarih için yardımcı olabilirim.");
         }
+        if (text is "merhaba" or "selam" or "merhabalar" or "sa")
+        {
+            if (h.Asama == "Onay") return new("Merhaba, son özetteki bilgiler doğruysa ONAYLIYORUM yazabilirsiniz.");
+            if (h.Asama == "Iletisim" && h.Secim != null) return IletisimSor(h);
+            if (h.Secim != null && Eksik(h).Length == 0)
+                return new($"Tekrar merhaba! {h.Secim.Ad} için {Tarih(h)} konuşmuştuk. Aynı tercihlerle devam edelim mi?");
+            if (h.Asama == "Bilgi" && h.Giris == null && h.Cikis == null && h.Kisi == null)
+                return new(ayar.Karsilama + "\nBir personele ulaşmak için “temsilci” yazabilirsiniz.");
+        }
+
+        var olumlu = text is "tamam" or "tamamdir" or "olur" or "evet" or "devam" or "devam edelim";
+        if (h.Asama == "Onay" && olumlu)
+            return new("Henüz kayıt açılmadı. Özeti kabul ediyorsanız yalnızca ONAYLIYORUM yazın.");
 
         if (h.Asama == "Iletisim")
         {
-            if (!ayar.RezervasyonAc) return Devret("Rezervasyon kapalı");
-            return await Iletisim(h, mesaj, waNo, ct);
+            if (!ayar.RezervasyonAc || h.Secim == null) return Devret("Rezervasyon kontrolü");
+            if (olumlu) return IletisimSor(h);
+            if (text is "rezervasyon alalim" or "rezervasyon yapmak istiyorum")
+                return IletisimSor(h);
+            if (text.EndsWith("bu numara") || Regex.IsMatch(mesaj, @"\d(?:[ ()\-]*\d){9,14}") ||
+                (IsimOlabilir(mesaj) && !Regex.IsMatch(text,
+                    @"rezervasyon|ödeme|tarih|fiyat|villa|değiş|başka|kişi|kapora|gece|ücret|müsait|iptal")))
+                return await Iletisim(h, mesaj, waNo, ct);
+        }
+        if (h.Asama is "Iletisim" or "Onay")
+        {
+            h.OnayiKapat();
+            h.Asama = "Detay";
         }
 
-        // Özetten sonraki herhangi bir değişiklik eski onayı geçersiz kılar.
-        if (h.Asama == "Onay")
+        // Doğrudan liste yanıtlarını modele yeniden sınıflandırma. Sıra, müşteriye gösterilen sıradır.
+        if (olumlu && h.Secim != null && h.Asama == "Teklif")
+            return Sonuc(await Bul(h, new(), ayar, true, ct), null, ayar);
+        if (olumlu && h.Secim != null && h.Asama == "Detay")
         {
-            h.Temizle();
-            h.Asama = "Teklif";
+            if (!ayar.RezervasyonAc) return Devret("Rezervasyon talebi");
+            h.Talep = true;
+            return Sonuc(await Bul(h, new(), ayar, true, ct), null, ayar);
         }
-        if (text == "onayliyorum") return new("Önce villa ve tarih seçerek güncel bir özet oluşturalım.");
-
-        var n = await ai.Oku(mesaj, h, ayar.SssKullan, ct);
-        if (n.Islem == "devir") return Devret("Uzman desteği");
-        if (n.Islem == "merhaba") return new(ayar.Karsilama + "\nPersonel için “temsilci” yazabilirsiniz.");
-        if (n.Islem is "sss" or "iletisim") return await Bilgi(n, ayar, ct);
-        if (n.Islem is not ("ara" or "detay" or "talep") || n.Belirsiz)
-            return Devret("Belirsiz istek");
-
-        if (n.Bolge.HasValue && !await db.Bolgeler.AnyAsync(b => b.Id == n.Bolge, ct))
-            return Devret("Bölge eşleşmedi");
-        var ids = n.Ozellikler.Distinct().ToList();
-        if (ids.Count > 12 || (ids.Count > 0 &&
-            await db.EmlakOzellikleri.CountAsync(x => ids.Contains(x.Id), ct) != ids.Count))
-            return Devret("Özellik eşleşmedi");
-
-        var onceki = h.Secenekler;
-        if (n.Sira.HasValue && n.Villa != null && n.Sira > 0 && n.Sira <= onceki.Count &&
-            Duz(onceki[n.Sira.Value - 1].Ad) != Duz(n.Villa))
-            return new("Villa adı ve sıra numarası farklı. Tam ilan adını paylaşır mısınız?");
-        var hedef = h.Secim;
-        if (n.Sira.HasValue)
+        if (h.Secenekler.Count > 0)
         {
-            if (n.Sira < 1 || n.Sira > onceki.Count) return new("Hangi villayı seçtiniz? Adını yazar mısınız?");
-            hedef = onceki[n.Sira.Value - 1];
+            if (h.Secenekler.Count(v => Duz(v.Ad) == text) > 1)
+                return new("Aynı adda birden fazla villa var. Listedeki numarasını yazar mısınız?");
+            int sira = h.Secenekler.FindIndex(v => Duz(v.Ad) == text) + 1;
+            if (sira == 0 && Regex.IsMatch(text, @"^\d{1,2}$")) sira = int.Parse(text);
+            if (sira > 0)
+                return Sonuc(await Bul(h, new() { Sira = sira }, ayar, true, ct), null, ayar);
         }
-        string? ad = n.Villa?.Trim();
-        if (string.IsNullOrEmpty(ad)) ad = null;
-        if (ad != null)
-        {
-            if (ad.Length > 120 || ad.IndexOfAny(['%', '_', '\\']) >= 0)
-                return new("İlandaki villa adını paylaşabilir misiniz?");
-            var aday = onceki.Where(x => Duz(x.Ad) == Duz(ad)).ToList();
-            hedef = aday.Count == 1 ? aday[0] : null;
-        }
-        h.Giris = n.Giris;
-        h.Cikis = n.Cikis;
-        h.Kisi = n.Kisi;
-        h.Butce = n.Butce;
-        h.OzellikIds = ids;
-        h.BolgeId = n.Bolge;
-        if (h.Butce <= 0) h.Butce = null;
-        if (h.Kisi is < 1 or > 100) h.Kisi = null;
-        var talep = n.Islem == "talep" || h.Asama == "TalepBilgi";
-        if (talep && !ayar.RezervasyonAc) return Devret("Rezervasyon yetkisi kapalı");
-        if (!talep && n.Islem == "ara" && ad == null && !n.Sira.HasValue) hedef = null;
 
-        var eksik = new List<string>();
-        if (!h.Giris.HasValue) eksik.Add("giriş tarihi");
-        if (!h.Cikis.HasValue) eksik.Add("çıkış tarihi");
-        if (!h.Kisi.HasValue) eksik.Add("kişi sayısı");
-        if (eksik.Count > 0)
+        var tur = await ai.Baslat(h, ayar, gecmis ?? h.TestGecmisi, mesaj, ct);
+        Adim? son = null;
+        var calisan = new HashSet<string>();
+        for (int i = 0; i < 4; i++)
         {
-            if (talep) h.Asama = "TalepBilgi";
-            h.Secim = hedef;
-            h.VillaAdi = ad ?? h.VillaAdi;
-            if (n.Islem == "detay" && ad != null)
+            Cagri c;
+            try { c = await ai.Sec(tur, ayar.RezervasyonAc, ct); }
+            catch (Exception) when (son != null && !ct.IsCancellationRequested)
             {
-                var bulunan = await db.Emlaklar.Where(v => v.Yayinda && !v.IsDeleted && v.EmlakAdı == ad)
-                    .Select(v => v.Id).Take(2).ToListAsync(ct);
-                if (bulunan.Count == 1 && await teklifler.Detay(bulunan[0], ct) is string detay)
-                    return new(detay + "\nMüsaitlik için " + string.Join(", ", eksik) + " bilgisi paylaşır mısınız?");
+                return Sonuc(son, null, ayar);
             }
-            return new("Arama için şu bilgileri paylaşır mısınız? " + string.Join(", ", eksik));
-        }
-        if (h.Giris < Bugun || h.Cikis <= h.Giris || h.Cikis!.Value.DayNumber - h.Giris!.Value.DayNumber > 90)
-            return new("Gelecek tarihler için giriş ve çıkış gününü yıl bilgisiyle yazar mısınız? En fazla 90 gece arayabilirim.");
-
-        ad ??= hedef == null ? h.VillaAdi : null;
-        h.VillaAdi = null;
-        h.Secim = null;
-        h.Asama = "Bilgi";
-        var kapsam = n.SonTekliften ? onceki.Select(x => x.Id).ToHashSet() : null;
-        h.Secenekler = await teklifler.Ara(h, Math.Max(2, ayar.OneriSayisi), ad, hedef?.Id, ct, kapsam);
-        if (h.Secenekler.Count == 0)
-            return new($"{Tarih(h)} için uygun bir seçenek bulamadım. Tarihleri veya tercihleri değiştirmek ister misiniz?");
-
-        if (talep || n.Islem == "detay")
-        {
-            var exact = h.Secenekler.Where(v => Duz(v.Ad) == Duz(ad ?? "")).ToList();
-            var secilen = exact.Count == 1 ? exact[0] :
-                h.Secenekler.Count == 1 && (ad != null || hedef != null || onceki.Count == 1) ? h.Secenekler[0] : null;
-            if (secilen != null)
+            var p = c.P;
+            if (!calisan.Add(c.Ad + JsonSerializer.Serialize(p))) break;
+            switch (c.Ad)
             {
-                h.Secim = secilen;
-                if (talep)
-                {
-                    h.Asama = "Iletisim";
-                    return new($"{secilen.Ad} için {Tarih(h)}. Talep oluşturmak için ad soyad ve telefonunuzu tek mesajda yazar mısınız?" +
-                        (waNo == null ? "\nÖrnek: Ayşe Kaya 05XXXXXXXXX" :
-                        "\nBu numarayı kullanmak için “Ayşe Kaya bu numara” şeklinde yazabilirsiniz."));
-                }
-                var detay = await teklifler.Detay(secilen.Id, ct);
-                h.Asama = "Teklif";
-                return detay == null ? Devret("İlan değişti") :
-                    new($"{detay}\n{Tarih(h)} için toplam {TL(secilen.Toplam)}.");
+                case "temsilci":
+                    return Devret("Uzman desteği");
+                case "bilgi_al":
+                    var bilgi = await Bilgi(p.Sss, ayar, ct);
+                    if (bilgi.Devir != null) return bilgi;
+                    son = new(bilgi.Metin, "Başka hangi konuda yardımcı olabilirim?");
+                    break;
+                case "villa_ara":
+                    son = await Ara(h, p, ayar, ct);
+                    break;
+                case "villa_detay":
+                case "rezervasyon_hazirla":
+                    if (c.Ad == "rezervasyon_hazirla") h.Talep = true;
+                    if (h.Secim == null && h.Secenekler.Count > 1 && p.Sira == null && p.Villa == null)
+                        return new("Hangi villa için ilerleyelim? Listedeki numarasını veya adını yazar mısınız?");
+                    son = await Bul(h, p, ayar, true, ct);
+                    break;
+                case "teklif_sun":
+                    if (son == null)
+                        son = await Bul(h, new() { Kapsam = h.Secenekler.Count > 0 ? "bunlardan" : "tum" },
+                            ayar, false, ct);
+                    return Sonuc(son, p.Metin, ayar, p.Tekrar);
+                case "yanitla":
+                    return Sonuc(son, p.Metin, ayar);
+                default:
+                    return Devret("Bilinmeyen araç");
             }
+            if (son.Son != null) return son.Son;
+            var content = JsonSerializer.Serialize(new
+            {
+                veri = SohbetGecmisi.Gizle(son.Veri), son.Soru, son.Liste, son.Detay
+            });
+            tur.Add(new { role = "tool", tool_call_id = c.Id, content });
         }
-
-        h.Asama = "Teklif";
-        h.Secenekler = h.Secenekler.Take(ayar.OneriSayisi).ToList();
-        if (h.Secenekler.Count == 1) h.Secim = h.Secenekler[0];
-        var satirlar = h.Secenekler.Select((x,i) => $"{i+1}. {x.Ad} — {TL(x.Toplam)}");
-        return new($"{Tarih(h)} için seçenekleriniz\n" + string.Join("\n", satirlar) +
-            "\nToplamlara varsa temizlik ücreti dahildir. Hasar depozitosu ayrıdır. Hangi villayı inceleyelim?",
-            Link: ayar.LinkPaylas);
+        return Sonuc(son, null, ayar);
     }
+
+    private static Yanit Sonuc(Adim? adim, string? metin, SatisAyarlari ayar, bool tekrar = false)
+    {
+        if (adim?.Son != null) return adim.Son;
+        var yazi = metin?.Trim() ?? "";
+        // Fiyat, bağlantı, onay ve kişisel bilgi toplama metinlerini yalnız sunucu üretir.
+        if (yazi.Length > 320 || Regex.IsMatch(Duz(yazi),
+            @"\d|[₺€$@]|https?|\bwww\.|\b\w+\.(com|net|tr|org)\b|\b(tl|try|usd|eur|lira|bin|milyon)\b|iban|ödeme|kart |telefon|soyad|kimlik|onayliyorum|onayland|kesinleş|oluştur[ud]|kaydetti|ayird|rezerve edil|kapora|müsait|uygunluk var|indirim"))
+            yazi = "";
+        if (adim == null)
+            return yazi.Length == 0 ? Devret("Yanıt doğrulanamadı") : new(yazi);
+
+        var devam = yazi.EndsWith('?') && (!adim.Detay ||
+            Regex.IsMatch(Duz(yazi), "rezervasyon|talep|ilerle|devam|temsilci")) ? yazi : adim.Soru;
+        if (yazi.Length > 0 && !yazi.EndsWith('?') && !adim.Detay)
+            devam = yazi + " " + adim.Soru;
+        if (adim.Veri.Length + devam.Length > 800) devam = adim.Soru;
+        return new(adim.Veri + "\n" + devam, Link: adim.Liste && ayar.LinkPaylas, Tekrar: tekrar);
+    }
+
+
+    private static bool IsimOlabilir(string s) => s.Length is > 0 and < 95 && s.Contains(' ') &&
+        Regex.IsMatch(s, @"^[\p{L}']{2,}(?:[ -][\p{L}']{2,}){1,4}$");
 
     private async Task<Yanit> Iletisim(Hafiza h, string mesaj, string? waNo, CancellationToken ct)
     {
@@ -175,16 +177,19 @@ public sealed class SatisMotoru(AppDbContext db, INiyetOkuyucu ai, VillaTeklifSe
         string isim = ayni ? mesaj.Trim()[..^9].Trim() : (phone.Success ? mesaj.Remove(phone.Index, phone.Length) : mesaj).Trim(' ', ',', '.');
         if (ayni) h.Telefon = waNo;
         else if (phone.Success) h.Telefon = Regex.Replace(phone.Value, @"\D", "");
-        if (isim.Length is > 0 and < 95 &&
-            Regex.IsMatch(isim, @"^[\p{L}']{2,}(?:[ -][\p{L}']{2,}){1,4}$") && isim.Contains(' '))
+        if (IsimOlabilir(isim))
             h.AdSoyad = isim;
-        if (h.AdSoyad == null || h.Telefon == null)
-            return new("Lütfen ad soyad ve telefonunuzu “Ayşe Kaya 05XXXXXXXXX” şeklinde gönderin. Tercih değiştirmek için “vazgeç” yazın.");
+        if (h.AdSoyad == null)
+            return new("Ad soyad bilginizi paylaşır mısınız?");
+        if (h.Telefon == null)
+            return new("Telefon numaranızı paylaşır mısınız?" +
+                (waNo == null ? "" : " Bu hattı kullanmak için “bu numara” yazabilirsiniz."));
         return await Ozet(h, ct);
     }
 
     private async Task<Yanit> Ozet(Hafiza h, CancellationToken ct)
     {
+        if (h.Giris < Bugun || h.Telefon?.Length is not (>= 10 and <= 15)) return Devret("İletişim veya tarih kontrolü");
         var yeni = (await teklifler.Ara(h, 1, null, h.Secim!.Id, ct)).FirstOrDefault();
         if (yeni == null) return Devret("Müsaitlik değişti");
         h.Secim = yeni;
@@ -196,17 +201,17 @@ public sealed class SatisMotoru(AppDbContext db, INiyetOkuyucu ai, VillaTeklifSe
             "Bekleyen talep için 10 dakika içinde yalnızca ONAYLIYORUM yazın. Kesin rezervasyon için personel onayı gerekir. Vazgeçmek için VAZGEÇ yazın.");
     }
 
-    private async Task<Yanit> Bilgi(Niyet n, SatisAyarlari ayar, CancellationToken ct)
+    private async Task<Yanit> Bilgi(int? sss, SatisAyarlari ayar, CancellationToken ct)
     {
-        if (n.Islem == "iletisim")
+        if (sss == null)
         {
             var firma = await db.IsletmeAyarlari.AsNoTracking().FirstOrDefaultAsync(ct);
             if (firma != null && !string.IsNullOrWhiteSpace(firma.Telefon))
                 return new($"{firma.IsletmeAdi}\n{firma.Telefon} {firma.Email}");
         }
-        if (n.Islem == "sss" && ayar.SssKullan)
+        if (sss.HasValue && ayar.SssKullan)
         {
-            var html = await db.SikcaSorulanSorular.Where(x => x.AktifMi && x.Id == n.Sss)
+            var html = await db.SikcaSorulanSorular.Where(x => x.AktifMi && x.Id == sss)
                 .Select(x => x.CevapHtml).FirstOrDefaultAsync(ct);
             if (html != null)
             {

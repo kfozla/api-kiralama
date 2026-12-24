@@ -68,6 +68,43 @@ public sealed class Hafiza
     public DateTime? SonOnayUtc { get; set; }
     public int? KayitId { get; set; }
 
+    public bool Talep { get; set; }
+    public int? SonTeklifId { get; set; }
+    public string? SonTeklifImza { get; set; }
+    public List<Satir> TestGecmisi { get; set; } = [];
+
+    public string Imza() => JsonSerializer.Serialize(new
+    {
+        Giris, Cikis, Kisi, Secenekler
+    });
+
+    public static Hafiza Yukle(AiSohbet row, DateTime degisim)
+    {
+        if (row.GuncellemeUtc <= DateTime.UtcNow.AddHours(-24)) return new();
+        Hafiza h;
+        try { h = JsonSerializer.Deserialize<Hafiza>(row.Bellek) ?? new(); }
+        catch (JsonException) { return new(); }
+        if (row.GuncellemeUtc < degisim) h.OnayiKapat();
+        if (h.Asama == "TalepBilgi") h.Talep = true;
+        return h;
+    }
+
+    public void OnayiKapat()
+    {
+        Temizle();
+        Talep = false;
+        if (Asama is "Onay" or "Iletisim" or "TalepBilgi")
+            Asama = Secenekler.Count == 0 ? "Bilgi" : "Teklif";
+    }
+
+    public static string DevirBellek(AiSohbet row)
+    {
+        var h = Yukle(row, DateTime.MinValue);
+        if (h.KayitId != null) return "{}";
+        h.OnayiKapat();
+        return JsonSerializer.Serialize(h);
+    }
+
     public void Temizle()
     {
         AdSoyad = Telefon = null;
@@ -80,22 +117,7 @@ public record Secenek(int Id, string Ad, decimal Konaklama, decimal Temizlik, de
     public decimal Toplam => Konaklama + Temizlik;
 }
 
-public record Yanit(string Metin, bool Link = false, bool Kaydet = false, string? Devir = null);
+public record Yanit(string Metin, bool Link = false, bool Kaydet = false, string? Devir = null, bool Tekrar = false);
 public record Deneme([Required, MaxLength(1800)] string Mesaj, string? Oturum = null, string Kanal = "wa");
 public record DevirIstegi([Required] bool? Manuel);
 
-public sealed class Niyet
-{
-    public string Islem { get; set; } = "devir";
-    public DateOnly? Giris { get; set; }
-    public DateOnly? Cikis { get; set; }
-    public int? Kisi { get; set; }
-    public decimal? Butce { get; set; }
-    public int? Bolge { get; set; }
-    public List<int> Ozellikler { get; set; } = [];
-    public string? Villa { get; set; }
-    public int? Sira { get; set; }
-    public int? Sss { get; set; }
-    public bool SonTekliften { get; set; }
-    public bool Belirsiz { get; set; }
-}
