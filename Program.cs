@@ -1,3 +1,4 @@
+using api_kiralama.Services.AiSatis;
 using System.Text;
 using System.Text.Json.Serialization;
 using api_kiralama.Data;
@@ -336,8 +337,18 @@ public class Program
             });
 
 
-        builder.Services.AddDbContext<AppDbContext>(options =>
-            options.UseMySql(
+        builder.Services.AddScoped<MesajIzleyici>();
+        builder.Services.AddScoped<SatisAyarServisi>();
+        builder.Services.AddScoped<INiyetOkuyucu, NiyetOkuyucu>();
+        builder.Services.AddScoped<ISatisGonderici, MetaGonderici>();
+        builder.Services.AddScoped<VillaTeklifServisi>();
+        builder.Services.AddScoped<SatisMotoru>();
+        builder.Services.AddScoped<KanalMesajServisi>();
+        builder.Services.AddScoped<SatisIsleyici>();
+        builder.Services.AddHostedService<SatisWorker>();
+
+        builder.Services.AddDbContext<AppDbContext>((provider, options) =>
+            options.AddInterceptors(provider.GetRequiredService<MesajIzleyici>()).UseMySql(
                 builder.Configuration.GetConnectionString("DefaultConnection"),
                 new MySqlServerVersion(new Version(8, 4, 0))
             ));
