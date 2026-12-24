@@ -96,8 +96,7 @@ public sealed class SatisIsleyici(
             await secili.ExecuteUpdateAsync(s => s.SetProperty(x => x.Durum, "Pasif"), ct);
             return true;
         }
-        var h = sohbet.GuncellemeUtc < now.AddHours(-24) || sohbet.GuncellemeUtc < degisim
-            ? new Hafiza() : JsonSerializer.Deserialize<Hafiza>(sohbet.Bellek)!;
+        var h = Hafiza.Yukle(sohbet, degisim);
         var metin = string.Join("\n", gelen.OrderBy(m => m.Tarih).ThenBy(m => m.Id).Select(m => m.Metin));
         var canli = mod == "Otomatik" && ayarlar.Canli;
         // Öneri modunda onay veya kimlik toplama süreci başlatılmaz.
@@ -113,11 +112,13 @@ public sealed class SatisIsleyici(
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(TimeSpan.FromSeconds(45));
-                cevap = await motor.Isle(h, metin, kanal.Wa ? alici.Musteri : null, ayar, timeout.Token);
+                var gecmis = await SohbetGecmisi.Oku(db, kanal, gelen.Min(m => m.Id), timeout.Token);
+                cevap = await motor.Isle(h, metin, kanal.Wa ? alici.Musteri : null, ayar, timeout.Token, gecmis);
             }
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
+            h = Hafiza.Yukle(sohbet, degisim);
             son.Hata = ex.GetType().Name;
             cevap = SatisMotoru.Devret("Analiz hatası");
         }
@@ -139,7 +140,7 @@ public sealed class SatisIsleyici(
             son.Durum = canli ? "Gonderiliyor" : "Oneri";
             if (cevap.Kaydet)
             {
-                if (!canli || !ayar.RezervasyonAc || h.SonOnayUtc <= DateTime.UtcNow ||
+                if (!canli || !ayar.RezervasyonAc || h.Giris < SatisMotoru.Bugun || h.SonOnayUtc <= DateTime.UtcNow ||
                     !SatisMotoru.OnayMi(metin))
                     cevap = SatisMotoru.Devret("Onay kontrolü");
                 else
@@ -162,7 +163,9 @@ public sealed class SatisIsleyici(
             }
 
             mesaj = cevap.Metin;
-            if (cevap.Link && canli && ayarlar.LinkHazir)
+            if (cevap.Link && canli && ayarlar.LinkHazir &&
+                (cevap.Tekrar || h.SonTeklifImza != h.Imza() || !await db.EmlakPaylasimlar.AnyAsync(
+                    x => x.Id == h.SonTeklifId && !x.IsRevoked && x.ExpiresAt > DateTime.UtcNow, ct)))
             {
                 var paylasim = services.GetRequiredService<EmlakPaylasimService>();
                 var link = await paylasim.OlusturAsync(new EmlakPaylasimOlusturRequest
@@ -170,7 +173,8 @@ public sealed class SatisIsleyici(
                     GirisTarihi = h.Giris, CikisTarihi = h.Cikis,
                     EmlakIds = h.Secenekler.Select(x => x.Id).ToList()
                 });
-                son.TeklifId = link.Id;
+                son.TeklifId = h.SonTeklifId = link.Id;
+                h.SonTeklifImza = h.Imza();
                 mesaj += $"\n{ayarlar.Site}/teklif/{Uri.EscapeDataString(link.Token)}";
             }
             if (mesaj.Length > 950)
@@ -180,7 +184,7 @@ public sealed class SatisIsleyici(
             }
             if (cevap.Devir != null)
             {
-                h.Temizle();
+                h.OnayiKapat();
                 sohbet.Manuel = true;
                 sohbet.Sebep = cevap.Devir;
             }
@@ -218,7 +222,10 @@ public sealed class SatisIsleyici(
         }
         row.Manuel = true;
         row.Sebep = sebep;
-        row.Bellek = "{}";
+        var h = Hafiza.Yukle(row, DateTime.MinValue);
+        h.OnayiKapat();
+        h.SonTeklifImza = null;
+        row.Bellek = h.KayitId.HasValue ? "{}" : JsonSerializer.Serialize(h);
         row.Oneri = null;
         row.Surum = Guid.NewGuid();
         row.GuncellemeUtc = DateTime.UtcNow;

@@ -70,6 +70,9 @@ public sealed class AiSatisController(
             return StatusCode(502, new { message = "Model veya portföy kontrolü tamamlanamadı.",
                 tur = ex.GetType().Name, durum = (ex as HttpRequestException)?.StatusCode });
         }
+        h.TestGecmisi.Add(new Satir(true, input.Mesaj.Trim()));
+        h.TestGecmisi.Add(new Satir(false, cevap.Metin));
+        h.TestGecmisi = SohbetGecmisi.Modele(h.TestGecmisi).ToList();
         var bitti = cevap.Kaydet || cevap.Devir != null;
         return Ok(new
         {
@@ -119,10 +122,10 @@ public sealed class AiSatisController(
         s.Manuel = istek.Manuel!.Value;
         s.Sebep = s.Manuel ? "Personel devraldı" : null;
         s.Surum = Guid.NewGuid();
+        s.Bellek = Hafiza.DevirBellek(s);
         s.GuncellemeUtc = DateTime.UtcNow;
         s.DevirUtc = s.GuncellemeUtc;
         s.Oneri = null;
-        s.Bellek = "{}";
         await db.SaveChangesAsync(ct);
         return Ok(new { k.Key, s.Manuel });
     }

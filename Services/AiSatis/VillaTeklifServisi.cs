@@ -9,7 +9,7 @@ namespace api_kiralama.Services.AiSatis;
 public sealed class VillaTeklifServisi(AppDbContext db, EmlakRepository portfoy, RezervasyonService rezervasyon)
 {
     public async Task<List<Secenek>> Ara(Hafiza h, int adet, string? ad, int? sadeceId,
-        CancellationToken ct, IReadOnlySet<int>? onceki = null)
+        CancellationToken ct, IReadOnlySet<int>? onceki = null, IReadOnlySet<int>? haric = null)
     {
         var request = new AdvancedSearchRequest
         {
@@ -29,6 +29,7 @@ public sealed class VillaTeklifServisi(AppDbContext db, EmlakRepository portfoy,
             var page = await portfoy.AdvancedSearchAsync(request);
             var ids = page.Items.Where(v => v.Yayinda && (!sadeceId.HasValue || v.Id == sadeceId))
                 .Where(v => onceki == null || onceki.Contains(v.Id))
+                .Where(v => haric == null || !haric.Contains(v.Id))
                 .Select(v => v.Id).ToArray();
             if (ids.Length > 0)
             {
