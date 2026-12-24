@@ -52,6 +52,112 @@ namespace api_kiralama.Migrations
                     b.ToTable("EmlakOneCikanOzellikIliskileri", (string)null);
                 });
 
+            modelBuilder.Entity("api_kiralama.Models.AiGorev", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<long?>("CevapId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Durum")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
+                    b.Property<string>("Hata")
+                        .HasMaxLength(60)
+                        .HasColumnType("varchar(60)");
+
+                    b.Property<long?>("InstagramMessageId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("OlusturmaUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int?>("RezervasyonId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("TeklifId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Token")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("WhatsAppMessageId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("InstagramMessageId")
+                        .IsUnique();
+
+                    b.HasIndex("WhatsAppMessageId")
+                        .IsUnique();
+
+                    b.HasIndex("Durum", "OlusturmaUtc");
+
+                    b.ToTable("AiGorevler", (string)null);
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.AiSatisAyar", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Ayarlar")
+                        .IsRequired()
+                        .HasColumnType("longtext");
+
+                    b.Property<DateTime>("DegisimUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("AiSatisAyarlari", (string)null);
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.AiSohbet", b =>
+                {
+                    b.Property<string>("Anahtar")
+                        .HasMaxLength(50)
+                        .HasColumnType("varchar(50)");
+
+                    b.Property<string>("Bellek")
+                        .IsRequired()
+                        .HasColumnType("longtext");
+
+                    b.Property<DateTime?>("DevirUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime>("GuncellemeUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<bool>("Manuel")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("Oneri")
+                        .HasColumnType("longtext");
+
+                    b.Property<string>("Sebep")
+                        .HasMaxLength(60)
+                        .HasColumnType("varchar(60)");
+
+                    b.Property<Guid>("Surum")
+                        .IsConcurrencyToken()
+                        .HasColumnType("char(36)");
+
+                    b.HasKey("Anahtar");
+
+                    b.ToTable("AiSohbetler", (string)null);
+                });
+
             modelBuilder.Entity("api_kiralama.Models.AnasayfaBolum", b =>
                 {
                     b.Property<int>("Id")
@@ -1611,6 +1717,21 @@ namespace api_kiralama.Migrations
                         .HasForeignKey("OneCıkanOzelliklerId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.AiGorev", b =>
+                {
+                    b.HasOne("api_kiralama.Models.InstagramMessage", "InstagramMessage")
+                        .WithMany()
+                        .HasForeignKey("InstagramMessageId");
+
+                    b.HasOne("api_kiralama.Models.WhatsAppMessage", "WhatsAppMessage")
+                        .WithMany()
+                        .HasForeignKey("WhatsAppMessageId");
+
+                    b.Navigation("InstagramMessage");
+
+                    b.Navigation("WhatsAppMessage");
                 });
 
             modelBuilder.Entity("api_kiralama.Models.AnasayfaBolumEmlak", b =>

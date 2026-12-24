@@ -16,6 +16,7 @@ public sealed class WhatsAppWebhookProcessor<TDbContext>(
     {
         using var document = JsonDocument.Parse(rawBody);
         bool hasChanges = false;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         var root = document.RootElement;
         if (!root.TryGetProperty("entry", out var entries) || entries.ValueKind != JsonValueKind.Array) return;
 
@@ -41,10 +42,13 @@ public sealed class WhatsAppWebhookProcessor<TDbContext>(
                         var externalId = StringAt(message, "id");
                         var waId = StringAt(message, "from");
                         if (string.IsNullOrEmpty(externalId) || string.IsNullOrEmpty(waId)) continue;
+                        if (!seen.Add(externalId)) continue;
                         if (await db.Set<WhatsAppMessage>().AnyAsync(x => x.MetaMessageId == externalId, ct)) continue;
 
                         var customerName = FindContactName(value, waId);
-                        var conversation = await db.Set<WhatsAppConversation>()
+                        var conversation = db.Set<WhatsAppConversation>().Local.FirstOrDefault(x =>
+                            x.WhatsAppAccountId == account.Id && x.CustomerWaId == waId)
+                            ?? await db.Set<WhatsAppConversation>()
                             .SingleOrDefaultAsync(x => x.WhatsAppAccountId == account.Id && x.CustomerWaId == waId, ct);
                         if (conversation is null)
                         {

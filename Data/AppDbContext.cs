@@ -73,6 +73,9 @@ public class AppDbContext:DbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.Entity<AiSatisAyar>().ToTable("AiSatisAyarlari");
+        modelBuilder.Entity<AiGorev>().ToTable("AiGorevler");
+        modelBuilder.Entity<AiSohbet>().ToTable("AiSohbetler");
 
 
         modelBuilder.Entity<EmlakOzellik>()

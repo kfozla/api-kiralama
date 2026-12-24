@@ -200,7 +200,7 @@ public class RezervasyonService
 
     // Temizlik sadece belirlenen gece sınırının ALTINDA uygulanır.
     // Sınır 0 ise temizlik bedeli otomatik uygulanmaz.
-    private static decimal CalculateCleaningFee(Emlak emlak, int geceSayisi)
+    internal static decimal CalculateCleaningFee(Emlak emlak, int geceSayisi)
     {
         return emlak.MinimumKonaklamaTemizlik > 0 &&
                geceSayisi < emlak.MinimumKonaklamaTemizlik
@@ -246,6 +246,16 @@ public async Task<Rezervasyon> AddAsync(
     await using var transaction = await _context.Database
         .BeginTransactionAsync(IsolationLevel.Serializable);
 
+    var sonuc = await KaydiEkleAsync(request);
+    await transaction.CommitAsync();
+    return sonuc;
+}
+
+// Bot çağrısında sohbet, yanıt ve rezervasyon aynı transaction içinde kaydedilir.
+internal async Task<Rezervasyon> KaydiEkleAsync(
+    RezervasyonRequest request, AiSatis.Secenek? onaylanan = null)
+{
+    if (onaylanan != null) ValidateRequest(request);
     await _takvimLock.LockAsync(request.EmlakId);
 
     var emlak = await _context.Emlaklar
@@ -296,6 +306,21 @@ public async Task<Rezervasyon> AddAsync(
         isletmeAyarlari.OnOdemeOrani,
         geceSayisi);
 
+    if (onaylanan != null)
+    {
+        var degisti = !emlak.Yayinda || emlak.Id != onaylanan.Id ||
+            emlak.EmlakAdı != onaylanan.Ad ||
+            finans.NetKonaklamaTutari != onaylanan.Konaklama ||
+            finans.TemizlikUcreti != onaylanan.Temizlik ||
+            emlak.HasarDepozitosu != onaylanan.Depozito;
+
+        var talepVar = await _context.Rezervasyonlar.AnyAsync(r =>
+            r.EmlakId == request.EmlakId && r.Durum != RezervasyonDurumu.IptalEdildi &&
+            r.GirisTarihi < request.CikisTarihi && r.CikisTarihi > request.GirisTarihi);
+        if (degisti || talepVar)
+            throw new InvalidOperationException("Teklif değişti veya artık uygun değil.");
+    }
+
     var rezervasyon = new Rezervasyon
     {
         EmlakId = request.EmlakId,
@@ -319,7 +344,7 @@ public async Task<Rezervasyon> AddAsync(
     ApplyFinancials(rezervasyon, request, finans);
 
     await _repository.AddAsync(rezervasyon);
-    await transaction.CommitAsync();
+
 
     return rezervasyon;
 }
