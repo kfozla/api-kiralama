@@ -43,7 +43,77 @@ public sealed class NesClient(HttpClient http, NesAyar ayar) : IEBelgeProvider
     static string Yukle(FaturaKaydi f) => (f.Belge == Fatura ? EI : EA)+"uploads/document";
     static FaturaHatasi Bicim() => new(502,"NesYanit","NES yanıtı beklenen biçimde değil. Belgeyi sorgulayın.");
 
-    static FaturaHatasi Hata(int kod, byte[] data)
+    // NES v1 uses invalidFields for 400 and errors for 422.
+    // Do not forward raw payloads or XML. Detailed text is limited to test previews.
+    static string Alan(JsonElement obj, string key)
+    {
+        if (obj.ValueKind != JsonValueKind.Object) return "";
+        foreach (var p in obj.EnumerateObject())
+            if (string.Equals(p.Name, key, StringComparison.OrdinalIgnoreCase) &&
+                p.Value.ValueKind is JsonValueKind.String or JsonValueKind.Number)
+                return p.Value.ToString();
+        return "";
+    }
+
+    string TestAciklama(string input)
+    {
+        if (string.IsNullOrWhiteSpace(input) || input.Length > 24000) return "";
+        var s = input.Replace(ayar.ApiKey, "[gizli]", StringComparison.Ordinal);
+        if (s.Contains("Bearer ",StringComparison.OrdinalIgnoreCase) ||
+            s.Contains("Authorization",StringComparison.OrdinalIgnoreCase) ||
+            s.Contains("<?xml",StringComparison.OrdinalIgnoreCase) ||
+            s.Contains("<Invoice",StringComparison.OrdinalIgnoreCase) ||
+            s.Contains("</",StringComparison.Ordinal)) return "[içerik gizlendi]";
+        s = Regex.Replace(s, @"[^\s<>@]+@[^\s<>@]+", "[e-posta]");
+        s = Regex.Replace(s, @"\d{10,}", "[numara]");
+        s = Regex.Replace(s, @"[a-zA-Z0-9_+/=.-]{65,}", "[gizli]");
+        s = Regex.Replace(s, @"[\s\p{C}]+", " ").Trim().Replace('<','[').Replace('>',']');
+        return s.Length > 650 ? s[..650] + "…" : s;
+    }
+
+    string Aciklama(byte[] data, bool onizleme)
+    {
+        if (data.Length == 0 || data.Length > 262144) return "";
+        try
+        {
+            using var doc = JsonDocument.Parse(data);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return "";
+            var detayGoster = !ayar.Canli && onizleme;
+            var liste = new List<string>();
+            foreach (var p in root.EnumerateObject())
+            {
+                if (!p.Name.Equals("errors",StringComparison.OrdinalIgnoreCase) &&
+                    !p.Name.Equals("invalidFields",StringComparison.OrdinalIgnoreCase)) continue;
+                if (p.Value.ValueKind != JsonValueKind.Array) continue;
+                foreach (var item in p.Value.EnumerateArray().Take(5))
+                {
+                    var kod = Alan(item,"code");
+                    var alan = Alan(item,"field");
+                    var ad = Alan(item,"description");
+                    var parcalar = new List<string>();
+                    if (Regex.IsMatch(kod,@"\A[0-9-]{1,16}\z")) parcalar.Add(kod);
+                    if (Regex.IsMatch(alan,@"\A[A-Za-z_.]{1,64}\z")) parcalar.Add(alan);
+                    if (Regex.IsMatch(ad,@"\A[A-Z_0-9]{2,90}\z")) parcalar.Add(ad);
+                    else if (detayGoster && ad.Length>0) parcalar.Add(TestAciklama(ad));
+                    if (detayGoster) parcalar.Add(TestAciklama(Alan(item,"detail")));
+                    var satir = string.Join(" ", parcalar.Where(x => x.Length>0));
+                    if (satir.Length>0) liste.Add(satir);
+                }
+            }
+            if (detayGoster && liste.Count==0)
+                foreach (var key in new[] {"detail","errorMessage","message"})
+                {
+                    var value = TestAciklama(Alan(root,key));
+                    if (value.Length>0) liste.Add(value);
+                }
+            var sonuc = string.Join(" | ",liste.Distinct());
+            return sonuc.Length>1600 ? sonuc[..1600]+"…" : sonuc;
+        }
+        catch (JsonException) { return ""; }
+    }
+
+    FaturaHatasi Hata(int kod, byte[] data, bool onizleme)
     {
         var mesaj = kod switch
         {
@@ -54,23 +124,10 @@ public sealed class NesClient(HttpClient http, NesAyar ayar) : IEBelgeProvider
             429 => "NES istek sınırına ulaşıldı.",
             _ => "NES işlem sonucunu doğrulamadı."
         };
-        // Only expose field names, never the full provider response or auth details.
         if (kod is 400 or 422)
         {
-            try
-            {
-                using var d = JsonDocument.Parse(data);
-                if (d.RootElement.ValueKind == JsonValueKind.Object &&
-                    d.RootElement.TryGetProperty("invalidFields",out var fields) && fields.ValueKind==JsonValueKind.Array)
-                {
-                    var list = fields.EnumerateArray().Take(8)
-                        .Where(x=>x.ValueKind==JsonValueKind.Object && x.TryGetProperty("field",out _))
-                        .Select(x=>x.GetProperty("field").ToString())
-                        .Where(x=>Regex.IsMatch(x,@"\A[A-Za-z_.]{1,64}\z"));
-                    mesaj += " " + string.Join(", ",list);
-                }
-            }
-            catch(JsonException) { }
+            var detay = Aciklama(data,onizleme);
+            if (detay.Length>0) mesaj += " " + detay;
         }
         return new(kod is 400 or 422 ? 422 : 502, $"Nes{kod}", mesaj.Trim());
     }
@@ -85,7 +142,8 @@ public sealed class NesClient(HttpClient http, NesAyar ayar) : IEBelgeProvider
         {
             using var resp = await http.SendAsync(req,ct);
             var data = await resp.Content.ReadAsByteArrayAsync(ct);
-            if (!resp.IsSuccessStatusCode) throw Hata((int)resp.StatusCode,data);
+            if (!resp.IsSuccessStatusCode) throw Hata((int)resp.StatusCode,data,
+                path.EndsWith("/uploads/document/preview",StringComparison.Ordinal));
             return data;
         }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException)
