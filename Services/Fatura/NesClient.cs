@@ -44,7 +44,7 @@ public sealed class NesClient(HttpClient http, NesAyar ayar) : IEBelgeProvider
     static FaturaHatasi Bicim() => new(502,"NesYanit","NES yanıtı beklenen biçimde değil. Belgeyi sorgulayın.");
 
     // NES v1 uses invalidFields for 400 and errors for 422.
-    // Do not forward raw payloads or XML. Detailed text is limited to test previews.
+    // Do not forward raw payloads or XML. Detailed text is limited to test previews and test uploads.
     static string Alan(JsonElement obj, string key)
     {
         if (obj.ValueKind != JsonValueKind.Object) return "";
@@ -64,14 +64,14 @@ public sealed class NesClient(HttpClient http, NesAyar ayar) : IEBelgeProvider
             s.Contains("<?xml",StringComparison.OrdinalIgnoreCase) ||
             s.Contains("<Invoice",StringComparison.OrdinalIgnoreCase) ||
             s.Contains("</",StringComparison.Ordinal)) return "[içerik gizlendi]";
-        s = Regex.Replace(s, @"[^\s<>@]+@[^\s<>@]+", "[e-posta]");
+        s = Regex.Replace(s, @"[^\s<>@]+@[^\s<>@]+", "[e-posta]", RegexOptions.NonBacktracking);
         s = Regex.Replace(s, @"\d{10,}", "[numara]");
         s = Regex.Replace(s, @"[a-zA-Z0-9_+/=.-]{65,}", "[gizli]");
         s = Regex.Replace(s, @"[\s\p{C}]+", " ").Trim().Replace('<','[').Replace('>',']');
         return s.Length > 650 ? s[..650] + "…" : s;
     }
 
-    string Aciklama(byte[] data, bool onizleme)
+    string Aciklama(byte[] data, bool belgeIslemi)
     {
         if (data.Length == 0 || data.Length > 262144) return "";
         try
@@ -79,7 +79,7 @@ public sealed class NesClient(HttpClient http, NesAyar ayar) : IEBelgeProvider
             using var doc = JsonDocument.Parse(data);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return "";
-            var detayGoster = !ayar.Canli && onizleme;
+            var detayGoster = !ayar.Canli && belgeIslemi;
             var liste = new List<string>();
             foreach (var p in root.EnumerateObject())
             {
@@ -101,19 +101,21 @@ public sealed class NesClient(HttpClient http, NesAyar ayar) : IEBelgeProvider
                     if (satir.Length>0) liste.Add(satir);
                 }
             }
-            if (detayGoster && liste.Count==0)
+            if (detayGoster)
+            {
                 foreach (var key in new[] {"detail","errorMessage","message"})
                 {
                     var value = TestAciklama(Alan(root,key));
-                    if (value.Length>0) liste.Add(value);
+                    if (value.Length>0 && (key!="message" || liste.Count==0)) liste.Add(value);
                 }
+            }
             var sonuc = string.Join(" | ",liste.Distinct());
             return sonuc.Length>1600 ? sonuc[..1600]+"…" : sonuc;
         }
         catch (JsonException) { return ""; }
     }
 
-    FaturaHatasi Hata(int kod, byte[] data, bool onizleme)
+    FaturaHatasi Hata(int kod, byte[] data, bool belgeIslemi)
     {
         var mesaj = kod switch
         {
@@ -126,7 +128,7 @@ public sealed class NesClient(HttpClient http, NesAyar ayar) : IEBelgeProvider
         };
         if (kod is 400 or 422)
         {
-            var detay = Aciklama(data,onizleme);
+            var detay = Aciklama(data,belgeIslemi);
             if (detay.Length>0) mesaj += " " + detay;
         }
         return new(kod is 400 or 422 ? 422 : 502, $"Nes{kod}", mesaj.Trim());
@@ -143,7 +145,8 @@ public sealed class NesClient(HttpClient http, NesAyar ayar) : IEBelgeProvider
             using var resp = await http.SendAsync(req,ct);
             var data = await resp.Content.ReadAsByteArrayAsync(ct);
             if (!resp.IsSuccessStatusCode) throw Hata((int)resp.StatusCode,data,
-                path.EndsWith("/uploads/document/preview",StringComparison.Ordinal));
+                path.EndsWith("/uploads/document/preview",StringComparison.Ordinal) ||
+                path.EndsWith("/uploads/document",StringComparison.Ordinal));
             return data;
         }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException)
