@@ -1689,6 +1689,169 @@ namespace api_kiralama.Migrations
                     b.ToTable("WhatsAppOAuthStates");
                 });
 
+            modelBuilder.Entity("api_kiralama.Services.Fatura.FaturaIslem", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Asama")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
+                    b.Property<long>("FaturaId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Islem")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<string>("Kullanici")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<DateTime>("TarihUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FaturaId");
+
+                    b.ToTable("NesFaturaIslemleri", (string)null);
+                });
+
+            modelBuilder.Entity("api_kiralama.Services.Fatura.FaturaKaydi", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int?>("AktifRezervasyonId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("AliciAdi")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)");
+
+                    b.Property<string>("Asama")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
+                    b.Property<string>("Belge")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<DateTime>("DegisimUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid>("ETTN")
+                        .HasColumnType("char(36)");
+
+                    b.Property<string>("HataKodu")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<bool>("IptalTalebi")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<Guid>("IstekId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<decimal>("Kdv")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("KdvOrani")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("Matrah")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("NesDurumu")
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<string>("Numara")
+                        .HasMaxLength(40)
+                        .HasColumnType("varchar(40)");
+
+                    b.Property<DateTime>("OlusturmaUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Ortam")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)");
+
+                    b.Property<string>("RaporDurumu")
+                        .HasMaxLength(50)
+                        .HasColumnType("varchar(50)");
+
+                    b.Property<int?>("RezervasyonId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("SaticiNo")
+                        .IsRequired()
+                        .HasMaxLength(11)
+                        .HasColumnType("varchar(11)");
+
+                    b.Property<DateTime?>("SorguUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("Surum")
+                        .IsConcurrencyToken()
+                        .HasColumnType("int");
+
+                    b.Property<DateOnly>("Tarih")
+                        .HasColumnType("date");
+
+                    b.Property<decimal>("Toplam")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("Ubl")
+                        .IsRequired()
+                        .HasColumnType("longtext");
+
+                    b.Property<string>("Veri")
+                        .IsRequired()
+                        .HasColumnType("longtext");
+
+                    b.Property<string>("Yanit")
+                        .HasMaxLength(50)
+                        .HasColumnType("varchar(50)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ETTN")
+                        .IsUnique();
+
+                    b.HasIndex("RezervasyonId");
+
+                    b.HasIndex("Ortam", "AktifRezervasyonId")
+                        .IsUnique();
+
+                    b.HasIndex("Ortam", "IstekId")
+                        .IsUnique();
+
+                    b.HasIndex("Ortam", "SorguUtc");
+
+                    b.HasIndex("Ortam", "Tarih");
+
+                    b.ToTable("NesFaturalar", (string)null);
+                });
+
             modelBuilder.Entity("EmlakEmlakOzellik", b =>
                 {
                     b.HasOne("api_kiralama.Models.EmlakOzellik", null)
@@ -1956,6 +2119,25 @@ namespace api_kiralama.Migrations
                         .IsRequired();
 
                     b.Navigation("Conversation");
+                });
+
+            modelBuilder.Entity("api_kiralama.Services.Fatura.FaturaIslem", b =>
+                {
+                    b.HasOne("api_kiralama.Services.Fatura.FaturaKaydi", "Fatura")
+                        .WithMany()
+                        .HasForeignKey("FaturaId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Fatura");
+                });
+
+            modelBuilder.Entity("api_kiralama.Services.Fatura.FaturaKaydi", b =>
+                {
+                    b.HasOne("api_kiralama.Models.Rezervasyon", null)
+                        .WithMany()
+                        .HasForeignKey("RezervasyonId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("api_kiralama.Models.AnasayfaBolum", b =>
