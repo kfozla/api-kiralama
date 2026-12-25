@@ -1,3 +1,4 @@
+using api_kiralama.Services.Fatura;
 using api_kiralama.Services.AiSatis;
 using System.Text;
 using System.Text.Json.Serialization;
@@ -237,6 +238,7 @@ public class Program
         builder.Services.AddScoped<EmlakTopluTakvimService>();
         
         builder.Services.AddVillaOtomasyon();
+        builder.Services.AddNesFatura();
 
 
 
