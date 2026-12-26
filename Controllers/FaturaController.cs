@@ -15,7 +15,8 @@ public sealed class FaturaController(AppDbContext db,FaturaServisi servis,NesAya
     string Kim => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "Admin";
 
     [HttpGet("ayarlar")]
-    public IActionResult Ayarlar() => Ok(new {
+    public IActionResult Ayarlar([FromServices] NesPanel panel) => Ok(new {
+        ayar.AnahtarAcmaHatasi,ayar.GelenAktif,ayar.DurumTakibi,yonetebilir=panel.Yetkili(Kim),
         ayar.Aktif,ayar.Ortam,ayar.YazmaAcik,ayar.Kdv,ayar.ArsivSerisi,ayar.FaturaSerisi,
         anahtarVar=!string.IsNullOrWhiteSpace(ayar.ApiKey), gondericiVar=!string.IsNullOrWhiteSpace(ayar.Gonderici),
         satici=ayar.Satici.Isim,paraBirimi="TRY",kdvDahil=true

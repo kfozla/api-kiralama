@@ -115,8 +115,23 @@ public sealed class NesClient(HttpClient http, NesAyar ayar) : IEBelgeProvider
         catch (JsonException) { return ""; }
     }
 
+    static bool KayitVar(byte[] data)
+    {
+        if(data.Length>262144)return false;
+        try{
+            using var doc=JsonDocument.Parse(data);
+            bool Match(JsonElement item)=>Alan(item,"code")=="422-15" ||
+                Alan(item,"description")=="RECORD_EXISTS" || Alan(item,"message").Contains("RECORD_EXISTS",StringComparison.Ordinal);
+            var root=doc.RootElement;
+            return Match(root) || (root.ValueKind==JsonValueKind.Object && root.EnumerateObject().Any(p=>
+              p.Value.ValueKind==JsonValueKind.Array && p.Value.EnumerateArray().Any(Match)));
+        }catch(JsonException){return false;}
+    }
+
     FaturaHatasi Hata(int kod, byte[] data, bool belgeIslemi)
     {
+        if(kod==422 && belgeIslemi && KayitVar(data))
+            return new(422,"NesKayitVar","NES kaydı mevcut. Yeniden göndermeyin. Yerel ETTN ile durum kontrolü gerekli.");
         var mesaj = kod switch
         {
             401 or 403 => "API anahtarını ve bu modülün yetkisini kontrol edin.",
@@ -136,6 +151,8 @@ public sealed class NesClient(HttpClient http, NesAyar ayar) : IEBelgeProvider
 
     async Task<byte[]> Call(string path, HttpContent? body, CancellationToken ct)
     {
+        if(!ayar.GelenAktif && path.StartsWith(Incoming,StringComparison.Ordinal))
+            throw new FaturaHatasi(403,"GelenKapali","Gelen faturalar kapalı.");
         ayar.Hazir();
         using var req = new HttpRequestMessage(body==null ? HttpMethod.Get : HttpMethod.Post,
             new Uri(ayar.Adres,path)) { Content=body };
@@ -214,6 +231,13 @@ public sealed class NesClient(HttpClient http, NesAyar ayar) : IEBelgeProvider
         var r=Oku<NesBilgi>(await Call($"{Yol(f.Belge)}/{f.ETTN:D}",null,ct));
         if(r.Id!=f.ETTN || r.DocumentCurrencyCode!="TRY" || r.PayableAmount!=f.Toplam ||
            r.DocumentNumber?.Length>40 || (f.Numara!=null && f.Numara!=r.DocumentNumber)) throw Bicim();
+        if(f.HataKodu=="NesKayitVar"||f.Asama==Durum.Belirsiz)
+        {
+            if(string.IsNullOrWhiteSpace(r.DocumentNumber))throw Bicim();
+            var xml=await Dosya(f.Belge,f.ETTN,"xml",ct);
+            if(!NesEslesme.Ayni(f,r.DocumentNumber,xml))
+                throw FaturaHatasi.Cakisma("NES belgesi taslakla eşleşmedi. Gönderim kilitli.");
+        }
         return r;
     }
 

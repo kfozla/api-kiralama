@@ -202,6 +202,13 @@ public sealed class FaturaServisi(AppDbContext db, IEBelgeProvider nes, NesAyar 
         catch(FaturaHatasi e)
         {
             f.HataKodu=e.Kod;
+            if(e.Kod=="NesKayitVar")
+            {
+                f.Asama=Durum.Belirsiz;
+                f.SorguUtc=DateTime.UtcNow.AddMinutes(1);
+                await Kaydet(f,"NesKayitVar",kim);
+                return await Sorgula(id,kim,CancellationToken.None);
+            }
             var red=e.Kod is "Nes400" or "Nes422" or "Nes401" or "Nes403";
             f.Asama=red ? Durum.Hata : Durum.Belirsiz;
             f.SorguUtc=red ? null : DateTime.UtcNow.AddMinutes(1);
@@ -239,7 +246,7 @@ public sealed class FaturaServisi(AppDbContext db, IEBelgeProvider nes, NesAyar 
         catch(FaturaHatasi ex)
         {
             if(f.Asama==Durum.Gonderiliyor) f.Asama=Durum.Belirsiz;
-            f.HataKodu=ex.Kod;
+            if(f.HataKodu!="NesKayitVar") f.HataKodu=ex.Kod;
             f.SorguUtc=DateTime.UtcNow.AddMinutes(30);
             await Kaydet(f,"Sorgu-"+ex.Kod,kim,ct);
             throw;
