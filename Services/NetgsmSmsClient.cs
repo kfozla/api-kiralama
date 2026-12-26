@@ -1,115 +1,131 @@
-/*
-  prod varlar
-  
-Netgsm__Sandbox=false
-Netgsm__ProductionAllowed=true
-Netgsm__Sender=YUSUFGOKDAG
-Netgsm__ProductionApiKey=GERCEK_API_ANAHTARI
-*/
-
-
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Microsoft.Extensions.Options;
 
 namespace api_kiralama.Services;
 
-public sealed class NetgsmOptions
+public sealed record SmsApiResult(bool Accepted, string? JobId, string? Error, bool Ambiguous = false, bool Blocked = false)
 {
-    public bool Sandbox { get; set; } = true;
-    public bool ProductionAllowed { get; set; } = false; // Explicit production kill-switch
-    public string Sender { get; set; } = "TESTHEADER";
-    public string SandboxUsername { get; set; } = "8500000000";
-    public string SandboxPassword { get; set; } = "password001";
-    public string ProductionApiKey { get; set; } = ""; // via env / secrets only
+    public static readonly SmsApiResult Kilit = new(false, null,
+        "Ortam, bağlantı sürümü veya gönderim izni değişti. SMS gönderilmedi.", Blocked:true);
 }
-public sealed record SmsApiResult(bool Accepted, string? JobId, string? Error, bool Ambiguous = false);
+public sealed record NetgsmBaslik(string Ad, bool Uygun, string? Neden);
+public sealed record NetgsmBakiye(string Tur, string Miktar);
 
-public interface INetgsmSmsClient
+public sealed class NetgsmSmsClient(HttpClient http, bool sandbox, string username, string secret,
+    string sender, bool canliIzin)
 {
-    Task<SmsApiResult> SendAsync(string normalizedNumber, string message, string referenceId, CancellationToken ct);
-}
+    private string? token;
+    private DateTime expiresUtc;
+    private string Root => sandbox ? "https://ext-sandbox.netgsm.com.tr" : "https://ext-api.netgsm.com.tr";
 
-public sealed class NetgsmSmsClient : INetgsmSmsClient
-{
-    private readonly HttpClient _http;
-    private readonly NetgsmOptions _options;
-    private readonly SemaphoreSlim _tokenLock = new(1, 1);
-    private string? _token;
-    private DateTime _expiresUtc;
-    public NetgsmSmsClient(HttpClient http, IOptions<NetgsmOptions> options)
+    private async Task<string> Token(CancellationToken ct)
     {
-        _http = http;
-        _http.Timeout = TimeSpan.FromSeconds(15);
-        _options = options.Value;
+        if (token != null && DateTime.UtcNow < expiresUtc) return token;
+        var path = sandbox ? "/auth/v3/token" : "/auth/v3/token/refresh";
+        object body = sandbox ? new { username, password = secret, scope = "sms" } : new { refresh_token = secret };
+        using var response = await http.PostAsJsonAsync(Root + path, body, ct);
+        if (!response.IsSuccessStatusCode)
+            throw new NetgsmHata($"Netgsm kimlik doğrulaması başarısız (HTTP {(int)response.StatusCode}). Hesap bilgilerini kontrol edin.");
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        var root = json.RootElement;
+        if (!root.TryGetProperty("access_token", out var item) || string.IsNullOrWhiteSpace(item.GetString()))
+            throw new NetgsmHata("Netgsm erişim bilgisi alınamadı.");
+        var seconds = root.TryGetProperty("expires_in",out var ttl) && int.TryParse(ttl.ToString(),out var n)
+            ? Math.Clamp(n,1,86400) : 3600;
+        expiresUtc = DateTime.UtcNow.AddSeconds(Math.Max(0,seconds-30));
+        return token = item.GetString()!;
     }
-    private string Root => _options.Sandbox ? "https://ext-sandbox.netgsm.com.tr" : "https://ext-api.netgsm.com.tr";
-    private async Task<string> TokenAsync(CancellationToken ct)
+
+    private async Task<JsonDocument> Get(string path, CancellationToken ct)
     {
-        if (_token is not null && _expiresUtc > DateTime.UtcNow.AddMinutes(2)) return _token;
-        await _tokenLock.WaitAsync(ct);
-        try
+        using var req = new HttpRequestMessage(HttpMethod.Get, Root + "/sms/v3/" + path);
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer",await Token(ct));
+        using var response = await http.SendAsync(req, ct);
+        if (!response.IsSuccessStatusCode)
+            throw new NetgsmHata($"Netgsm hesap bilgileri okunamadı (HTTP {(int)response.StatusCode}).");
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+    }
+
+    public async Task<List<NetgsmBaslik>> Basliklar(CancellationToken ct)
+    {
+        using var doc = await Get("senders",ct);
+        if (!doc.RootElement.TryGetProperty("senders",out var rows) || rows.ValueKind != JsonValueKind.Array)
+            throw new NetgsmHata("Başlık listesi doğrulanamadı.");
+        var list = new List<NetgsmBaslik>();
+        foreach (var item in rows.EnumerateArray())
         {
-            if (_token is not null && _expiresUtc > DateTime.UtcNow.AddMinutes(2)) return _token;
-            var path = _options.Sandbox ? "/auth/v3/token" : "/auth/v3/token/refresh";
-            object body = _options.Sandbox
-                ? new { username = _options.SandboxUsername, password = _options.SandboxPassword, scope = "sms" }
-                : new { refresh_token = _options.ProductionApiKey };
-            if (!_options.Sandbox && string.IsNullOrWhiteSpace(_options.ProductionApiKey)) throw new InvalidOperationException("Netgsm API anahtari tanimli degil.");
-            using var response = await _http.PostAsJsonAsync(Root + path, body, ct);
-            if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"Netgsm token hatasi: HTTP {(int)response.StatusCode}");
-            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-            _token = doc.RootElement.GetProperty("access_token").GetString();
-            var expires = doc.RootElement.TryGetProperty("expires_in", out var ttl) ? ttl.GetInt32() : 3600;
-            _expiresUtc = DateTime.UtcNow.AddSeconds(Math.Max(60, expires));
-            return _token ?? throw new InvalidOperationException("Netgsm bos token dondurdu.");
+            if (!item.TryGetProperty("name",out var name) || string.IsNullOrWhiteSpace(name.GetString())) continue;
+            list.Add(new(name.GetString()!,item.TryGetProperty("usable",out var u) && u.ValueKind==JsonValueKind.True,
+                item.TryGetProperty("reason",out var reason) ? reason.GetString() : null));
         }
-        finally { _tokenLock.Release(); }
+        return list;
     }
-    public async Task<SmsApiResult> SendAsync(string normalizedNumber, string message, string referenceId, CancellationToken ct)
+
+    public async Task<List<NetgsmBakiye>> Bakiye(CancellationToken ct)
     {
-        if (!_options.Sandbox && !_options.ProductionAllowed) return new(false, null, "Canli SMS gonderimi kapali.");
-        if (string.IsNullOrWhiteSpace(_options.Sender)) return new(false, null, "Gonderici basligi tanimli degil.");
+        using var doc = await Get("balance?stip=3",ct);
+        if (!doc.RootElement.TryGetProperty("balance",out var rows) || rows.ValueKind != JsonValueKind.Array)
+            throw new NetgsmHata("Bakiye bilgisi alınamadı.");
+        var list = new List<NetgsmBakiye>();
+        foreach (var item in rows.EnumerateArray())
+            if (item.TryGetProperty("balance_name",out var name) && item.TryGetProperty("amount",out var amount))
+                list.Add(new(name.ToString(),amount.ToString()));
+        return list;
+    }
+
+    public async Task<SmsApiResult> TestSms(CancellationToken ct)
+    {
+        if (!sandbox) throw new NetgsmHata("Deneme SMS'i yalnızca Sandbox ortamında kullanılabilir.");
+        return await SendAsync("905000000000", "Nastaria Netgsm baglanti testi.", "test-" + Guid.NewGuid().ToString("N"),
+            _ => Task.FromResult(true), ct);
+    }
+
+    public async Task<SmsApiResult> SendAsync(string normalizedNumber, string message, string referenceId,
+        Func<CancellationToken,Task<bool>> check, CancellationToken ct)
+    {
+        if ((!sandbox && !canliIzin) || string.IsNullOrWhiteSpace(sender)) return SmsApiResult.Kilit;
+        var started = false;
         try
         {
-            var token = await TokenAsync(ct);
-            for (var retryUnauthorized = 0; retryUnauthorized < 2; retryUnauthorized++)
+            for (var attempt = 0; attempt < 2; attempt++)
             {
                 using var req = new HttpRequestMessage(HttpMethod.Post, Root + "/sms/v3/send")
                 {
-                    Content = JsonContent.Create(new { sender = _options.Sender, messages = new[] { new { recipient = normalizedNumber, text = message } }, referenceId })
+                    Content = JsonContent.Create(new { sender, messages = new[] { new { recipient = normalizedNumber, text = message } }, referenceId })
                 };
-                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                using var response = await _http.SendAsync(req, ct);
-                if (response.StatusCode == HttpStatusCode.Unauthorized && retryUnauthorized == 0)
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await Token(ct));
+                if (!await check(ct)) return SmsApiResult.Kilit;
+                started = true;
+                using var response = await http.SendAsync(req,ct);
+                if (response.StatusCode == HttpStatusCode.Unauthorized && attempt == 0)
                 {
-                    await _tokenLock.WaitAsync(ct);
-                    try { _token = null; } finally { _tokenLock.Release(); }
-                    token = await TokenAsync(ct); continue;
+                    token = null;
+                    started = false;
+                    continue;
                 }
-                var json = await response.Content.ReadAsStringAsync(ct);
                 if (response.StatusCode == HttpStatusCode.Accepted)
                 {
-                    using var doc = JsonDocument.Parse(json);
+                    using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
                     var root = doc.RootElement;
-                    var job = root.TryGetProperty("jobId", out var id) ? id.ToString() : null;
-                    var accepted = root.TryGetProperty("accepted", out var ac) && ac.GetInt32() > 0;
-                    return new(accepted, job, accepted ? null : "Netgsm aliciyi kabul etmedi.");
+                    var job = root.TryGetProperty("jobId",out var j) ? j.ToString() : null;
+                    if (!root.TryGetProperty("accepted",out var accepted) || !accepted.TryGetInt32(out var count) ||
+                        string.IsNullOrWhiteSpace(job) || job.Length > 100)
+                        return new(false,null,"Netgsm kabul yanıtı doğrulanamadı. Manuel kontrol gerekli.",true);
+                    return new(count==1,job,count==1 ? null : "Netgsm alıcıyı kabul etmedi.");
                 }
-                // 5xx and transport failures have an ambiguous delivery state. Do not resend automatically.
-                if ((int)response.StatusCode >= 500) return new(false, null, $"Netgsm HTTP {(int)response.StatusCode}", true);
-                string error = $"Netgsm HTTP {(int)response.StatusCode}";
-                try { using var d = JsonDocument.Parse(json); if (d.RootElement.TryGetProperty("code", out var c)) error += ": " + c.GetString(); } catch { }
-                return new(false, null, error);
+                return new(false,null,$"Netgsm HTTP {(int)response.StatusCode}",
+                    (int)response.StatusCode>=500 || response.IsSuccessStatusCode || response.StatusCode==HttpStatusCode.RequestTimeout);
             }
-            return new(false, null, "Netgsm yetki hatasi");
+            return new(false,null,"Yetkilendirme başarısız.");
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(false, null, "Netgsm zaman asimi; gonderim belirsiz", true); }
-        catch (HttpRequestException) { return new(false, null, "Netgsm ag hatasi; gonderim belirsiz", true); }
-        catch (Exception ex) when (ex is InvalidOperationException or JsonException) { return new(false, null, ex.Message); }
+        catch (NetgsmHata e) { return new(false,null,e.Message); }
+        catch (Exception e) when (!ct.IsCancellationRequested &&
+            e is HttpRequestException or OperationCanceledException or InvalidOperationException or JsonException or FormatException)
+        {
+            return new(false,null,started ? "Gönderim sonucu belirsiz. Manuel kontrol gerekli." :
+                "Netgsm bağlantısı kurulamadı. SMS gönderilmedi.", started);
+        }
     }
 }
-
-

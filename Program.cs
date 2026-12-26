@@ -218,13 +218,12 @@ public class Program
         builder.Services.AddHostedService<IcalSyncWorker>();
         
         //netgsm
-        builder.Services.Configure<NetgsmOptions>(builder.Configuration.GetSection("Netgsm"));
-        // One Netgsm client/token cache per backend process.
-        builder.Services.AddHttpClient("Netgsm");
-        builder.Services.AddSingleton<INetgsmSmsClient>(sp =>
-            new NetgsmSmsClient(
-                sp.GetRequiredService<IHttpClientFactory>().CreateClient("Netgsm"),
-                sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<NetgsmOptions>>()));
+        builder.Services.AddHttpClient("Netgsm", c => c.Timeout = TimeSpan.FromSeconds(15))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+            {
+                AllowAutoRedirect = false, UseCookies = false
+            }).RemoveAllLoggers();
+        builder.Services.AddScoped<NetgsmPanel>();
         builder.Services.AddScoped<SmsAutomationService>();
         builder.Services.AddHostedService<SmsDispatchWorker>();
         builder.Services.AddHostedService<SmsReminderWorker>();

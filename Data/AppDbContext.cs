@@ -67,6 +67,7 @@ public class AppDbContext:DbContext
     
     public DbSet<SmsAyarlari> SmsAyarlari => Set<SmsAyarlari>();
     public DbSet<SmsGonderim> SmsGonderimler => Set<SmsGonderim>();
+    public DbSet<NetgsmAyar> NetgsmAyarlari => Set<NetgsmAyar>();
 
 
 
