@@ -38,3 +38,5 @@ appsettings.json
 # Logs
 logs/
 *.logmysql-initial.sql
+
+wwwroot/uploads/
