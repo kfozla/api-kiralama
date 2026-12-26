@@ -1,3 +1,4 @@
+using api_kiralama.Services.YapayZeka;
 using System.Net.Http.Headers;
 using System.Globalization;
 using System.Text.Json;
@@ -17,6 +18,7 @@ public class VillaAiAnalizService
     };
     private static readonly SemaphoreSlim AnalysisSlots = new(2, 2);
     private readonly AppDbContext _context;
+    private readonly AiPanel _panel;
     private readonly IConfiguration _configuration;
     private readonly VillaGuvenliWebService _web;
     private readonly HttpClient _http;
@@ -25,12 +27,13 @@ public class VillaAiAnalizService
     private readonly ILogger<VillaAiAnalizService>? _logger;
 
     public VillaAiAnalizService(
-        AppDbContext context, IConfiguration configuration,
+        AppDbContext context, IConfiguration configuration, AiPanel panel,
         VillaGuvenliWebService web, IHttpClientFactory factory, VillaBrowserService browser,
         ILogger<VillaAiAnalizService>? logger = null)
     {
         _context = context;
         _configuration = configuration;
+        _panel = panel;
         _web = web;
         _browser = browser;
         _logger = logger;
@@ -518,7 +521,7 @@ public class VillaAiAnalizService
         {
             var verified = VillaDonemVeri.ValidateCalendar(Array.Empty<VillaHamBloke>(),
                 Array.Empty<VillaHamTakvimIsareti>(), browser.CalendarText, "", warnings,
-                _configuration.GetValue<bool>("VillaOtomasyon:Browser:Debug"), page.Url);
+                _panel.Ayar.Debug, page.Url);
             result.Blokeler = VillaDonemVeri.NormalizeBlocks(
                 verified.Blocks, verified.Markers, Today(), warnings);
         }
@@ -613,7 +616,7 @@ public class VillaAiAnalizService
     private async Task<HttpResponseMessage> SendOpenAiAsync(object payload, string key,
         CancellationToken ct, Action<int> onRetry)
     {
-        var attempts = Math.Clamp(_configuration.GetValue("VillaOtomasyon:OpenAI:MaxAttempts", 3), 1, 4);
+        var attempts = Math.Clamp(_panel.Ayar.Deneme, 1, 4);
         for (var attempt = 1; ; attempt++)
         {
             using var message = new HttpRequestMessage(HttpMethod.Post,
@@ -647,8 +650,8 @@ public class VillaAiAnalizService
         CancellationToken ct, string prompt, string calendarEvidence, string calendarNetwork,
         IReadOnlyList<string> priceCards)
     {
-        var key = _configuration["VillaOtomasyon:OpenAI:ApiKey"];
-        var model = _configuration["VillaOtomasyon:OpenAI:Model"];
+        var key = _panel.OpenAiKey;
+        var model = _panel.VillaModel;
 
         if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(model))
             throw new InvalidOperationException("OpenAI API anahtarı/model ayarı eksik.");
@@ -737,14 +740,14 @@ public class VillaAiAnalizService
         {
             var verified = VillaDonemVeri.ValidateCalendar(ai.Blokeler ?? new(),
                 ai.TakvimIsaretleri ?? new(), calendarEvidence, calendarNetwork, result.Uyarilar,
-                _configuration.GetValue<bool>("VillaOtomasyon:Browser:Debug"), page.Url);
+                _panel.Ayar.Debug, page.Url);
             result.Blokeler = VillaDonemVeri.NormalizeBlocks(
                 verified.Blocks, verified.Markers, today, result.Uyarilar);
         }
 
         // Yalnız debug açıkken: dönüşüm öncesi ham tarihleri göster.
         // Kanıt metni veya müşteri bilgisi loglanmaz.
-        if (_configuration.GetValue<bool>("VillaOtomasyon:Browser:Debug"))
+        if (_panel.Ayar.Debug)
         {
             if (request.FiyatlariCek)
                 foreach (var raw in (ai.Fiyatlar ?? new()).Where(x => x != null).Take(60))

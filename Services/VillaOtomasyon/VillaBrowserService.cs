@@ -1,3 +1,4 @@
+using api_kiralama.Services.YapayZeka;
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
@@ -12,6 +13,7 @@ namespace api_kiralama.Services.VillaOtomasyon;
 public class VillaBrowserService
 {
     private static readonly SemaphoreSlim Slots = new(1, 1);
+    private readonly AiPanel _panel;
     private readonly IConfiguration _configuration;
     private readonly VillaGuvenliWebService _web;
     private readonly HttpClient _http;
@@ -27,19 +29,20 @@ public class VillaBrowserService
     }
 
     public VillaBrowserService(
-        IConfiguration configuration,
+        IConfiguration configuration, AiPanel panel,
         VillaGuvenliWebService web,
         IHttpClientFactory factory,
         ILogger<VillaBrowserService>? logger = null)
     {
         _configuration = configuration;
+        _panel = panel;
         _web = web;
         _logger = logger;
         _http = factory.CreateClient("VillaWeb");
     }
 
     public bool Enabled =>
-        _configuration.GetValue<bool>("VillaOtomasyon:Browser:Enabled");
+        _panel.Ayar.Tarayici;
 
     public async Task<(string Text, string PriceText, string CalendarText, string NetworkText, string CalendarNetworkText, List<string> Warnings)> ReadAsync(
         string url, bool info, bool calendar, CancellationToken ct, bool prices = true)
@@ -75,11 +78,11 @@ public class VillaBrowserService
     {
         var origin = _web.ValidateUrl(url);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var seconds = Math.Clamp(_configuration.GetValue("VillaOtomasyon:Browser:TimeoutSeconds", 90), 20, 180);
+        var seconds = Math.Clamp(_panel.Ayar.Zaman, 20, 180);
         timeout.CancelAfter(TimeSpan.FromSeconds(seconds));
         var token = timeout.Token;
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        var maxBytes = Math.Clamp(_configuration.GetValue("VillaOtomasyon:Browser:MaxTotalMiB", 96), 16, 256) * 1024L * 1024L;
+        var maxBytes = Math.Clamp(_panel.Ayar.Veri, 16, 256) * 1024L * 1024L;
         var maxResource = Math.Clamp(_configuration.GetValue("VillaOtomasyon:Browser:MaxResourceMiB", 12), 2, 32) * 1024 * 1024;
         var sourceChars = Math.Clamp(_configuration.GetValue("VillaOtomasyon:Source:BrowserChars", 360_000), 60_000, 1_200_000);
         var data = new ConcurrentQueue<(string Kind, string Label, string Text)>();
@@ -91,7 +94,7 @@ public class VillaBrowserService
         long totalBytes = 0;
         long capturedBytes = 0;
         int allowed = 0, skipped = 0, active = 0;
-        var debug = _configuration.GetValue<bool>("VillaOtomasyon:Browser:Debug");
+        var debug = _panel.Ayar.Debug;
         var parallel = new SemaphoreSlim(8, 8);
 
         void Record(IRequest request, string reason)
@@ -415,7 +418,7 @@ public class VillaBrowserService
                     await Snapshot("calendar expanded");
                 }
 
-                var months = Math.Clamp(_configuration.GetValue("VillaOtomasyon:Browser:CalendarMonths", 12), 1, 24);
+                var months = Math.Clamp(_panel.Ayar.Ay, 1, 24);
                 var selector = ".fc .fc-next-button:visible, .ui-datepicker .ui-datepicker-next:visible, " +
                     ".flatpickr-calendar .flatpickr-next-month:visible, .daterangepicker th.next.available:visible, " +
                     ".rdrNextButton:visible:not([type=submit]), [class*='calendar' i] button[aria-label='Next month']:visible, " +
@@ -548,7 +551,7 @@ public class VillaBrowserService
         var priceText = string.Join("\n\n--- PRICE SNAPSHOT ---\n", priceParts);
         warnings.Add($"V11: {focused.Count} benzersiz dönem kartı metni ayrıldı.");
         var calendarBudget = Math.Clamp(
-            _configuration.GetValue("VillaOtomasyon:Source:CalendarChars", 600_000), 60_000, 600_000);
+            _panel.Ayar.Karakter, 60_000, 600_000);
         var calendarText = new StringBuilder();
         // Aynı gün ve aynı kanıt ay geçişlerinde tekrarlanır. Ay görüntüsünü
         // blok halinde kesmek yerine tekrarları kaldırıp tarih sırasına koy.

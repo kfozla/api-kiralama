@@ -1,3 +1,4 @@
+using api_kiralama.Services.YapayZeka;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Threading.Channels;
@@ -82,6 +83,7 @@ public class VillaDriveAktarWorker : BackgroundService
                 var token = timeout.Token;
 
                 using var scope = _scopes.CreateScope();
+                await scope.ServiceProvider.GetRequiredService<AiPanel>().Yukle(token);
                 var drive = scope.ServiceProvider.GetRequiredService<VillaDriveService>();
                 var manifest = await drive.ListAsync(job.Url, token);
                 var selected = manifest.Where(x => job.DosyaIds.Contains(x.File.Id)).ToList();

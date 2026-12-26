@@ -238,6 +238,7 @@ public class Program
         builder.Services.AddScoped<EmlakTopluTakvimService>();
         
         builder.Services.AddVillaOtomasyon();
+        builder.Services.AddScoped<api_kiralama.Services.YapayZeka.AiPanel>();
         builder.Services.AddNesFatura();
 
 

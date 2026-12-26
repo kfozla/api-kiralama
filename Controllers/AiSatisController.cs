@@ -1,3 +1,4 @@
+using api_kiralama.Services.YapayZeka;
 using System.Security.Cryptography;
 using System.Text.Json;
 using api_kiralama.Data;
@@ -10,6 +11,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace api_kiralama.Controllers;
 
+[ServiceFilter(typeof(AiPanel))]
 [ApiController, Authorize, Route("api/ai-satis")]
 public sealed class AiSatisController(
     AppDbContext db, SatisAyarServisi settings, SatisMotoru motor,
@@ -28,7 +30,7 @@ public sealed class AiSatisController(
         if (ayar.WhatsApp == "Otomatik" || ayar.Instagram == "Otomatik")
         {
             if (!settings.Canli || !settings.Acik || !settings.ModelHazir)
-                return BadRequest("Otomatik mod için Enabled, LiveSend ve model ayarlarını doğrulayın.");
+                return BadRequest("Otomatik mod için Yapay Zekâ Ayarları sayfasında asistanı, canlı gönderimi ve modeli doğrulayın.");
             if (ayar.LinkPaylas && !settings.LinkHazir)
                 return BadRequest("Geçerli HTTPS müşteri sitesi gereklidir.");
         }

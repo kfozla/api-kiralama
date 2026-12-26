@@ -1,15 +1,15 @@
+using api_kiralama.Services.YapayZeka;
 using api_kiralama.Data;
 using api_kiralama.Models;
 using Microsoft.EntityFrameworkCore;
 
 namespace api_kiralama.Services.AiSatis;
 
-public sealed class SatisWorker(IServiceScopeFactory scopes, IConfiguration config,
+public sealed class SatisWorker(IServiceScopeFactory scopes,
     ILogger<SatisWorker> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        if (!config.GetValue<bool>("AiSatis:Enabled")) return;
         var bakim = DateTime.MinValue;
         while (!ct.IsCancellationRequested)
         {
@@ -21,6 +21,13 @@ public sealed class SatisWorker(IServiceScopeFactory scopes, IConfiguration conf
                 {
                     await Bakim(db, ct);
                     bakim = DateTime.UtcNow.AddMinutes(2);
+                }
+                var panel = scope.ServiceProvider.GetRequiredService<AiPanel>();
+                await panel.Yukle(ct);
+                if (!panel.Ayar.Aktif)
+                {
+                    await Task.Delay(3000, ct);
+                    continue;
                 }
                 var worker = scope.ServiceProvider.GetRequiredService<SatisIsleyici>();
                 if (await worker.Siradaki(ct)) continue;

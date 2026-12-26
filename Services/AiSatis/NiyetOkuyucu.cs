@@ -1,3 +1,4 @@
+using api_kiralama.Services.YapayZeka;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using api_kiralama.Data;
@@ -14,7 +15,7 @@ public interface INiyetOkuyucu
     Task<Cagri> Sec(List<object> messages, bool rezervasyon, CancellationToken ct);
 }
 
-public sealed class NiyetOkuyucu(AppDbContext db, IConfiguration config,
+public sealed class NiyetOkuyucu(AppDbContext db, AiPanel panel,
     SatisAyarServisi settings, IHttpClientFactory factory) : INiyetOkuyucu
 {
     public int Token { get; private set; }
@@ -69,7 +70,7 @@ public sealed class NiyetOkuyucu(AppDbContext db, IConfiguration config,
             parallel_tool_calls = false, messages
         };
         using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/chat/completions");
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config["VillaOtomasyon:OpenAI:ApiKey"]);
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", panel.OpenAiKey);
         req.Content = JsonContent.Create(payload);
         using var http = factory.CreateClient("VillaOpenAI");
         using var res = await http.SendAsync(req, ct);
