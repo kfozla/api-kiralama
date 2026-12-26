@@ -377,23 +377,16 @@ public class Program
             app.UseSwaggerUI();
         }
 
-
-
         app.UseHttpsRedirection();
         app.UseStaticFiles();
         app.UseCors("CorsPolicy");
         app.UseRateLimiter();
         app.UseAuthentication();
         app.UseAuthorization();
-
-
-
+        
         app.MapControllers();
         app.MapHub<OperationsHub>("/hubs/operations");
-
-
+        
         app.Run();
-
-
     }
 }
