@@ -1,3 +1,4 @@
+using api_kiralama.Services.YapayZeka;
 using System.Text.Json;
 using api_kiralama.Data;
 using api_kiralama.Dtos;
@@ -9,6 +10,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace api_kiralama.Controllers;
 
+[ServiceFilter(typeof(AiPanel))]
 [ApiController]
 [Authorize]
 [Route("api/villa-otomasyon")]

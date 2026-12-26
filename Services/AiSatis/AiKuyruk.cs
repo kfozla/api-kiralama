@@ -1,3 +1,4 @@
+using api_kiralama.Services.YapayZeka;
 using api_kiralama.Data;
 using api_kiralama.Models;
 using Microsoft.EntityFrameworkCore;
@@ -10,16 +11,21 @@ public sealed class MesajIzleyici(IConfiguration config) : SaveChangesIntercepto
 {
     public bool BotYaziyor { get; set; }
 
-    public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+    public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
         DbContextEventData eventData, InterceptionResult<int> result, CancellationToken ct = default)
     {
-        if (BotYaziyor || !config.GetValue<bool>("AiSatis:Enabled") ||
+        if (BotYaziyor ||
             eventData.Context is not AppDbContext db)
-            return new(result);
+            return result;
 
         var tracker = db.ChangeTracker;
         var eklenenler = tracker.Entries().Where(e => e.State == EntityState.Added)
             .Select(e => e.Entity).ToArray();
+        if (!eklenenler.Any(x => x is WhatsAppMessage or InstagramMessage)) return result;
+        // DbContext yapıcısında döngü oluşturmadan yalnız mesaj eklenince sorgula.
+        var acik = await db.Set<AiPanelKaydi>().AsNoTracking().Where(x => x.Id == 1)
+            .Select(x => (bool?)x.Aktif).SingleOrDefaultAsync(ct) ?? config.GetValue<bool>("AiSatis:Enabled");
+        if (!acik) return result;
         foreach (var entry in eklenenler)
         {
             AiGorev? row = entry switch
@@ -32,7 +38,7 @@ public sealed class MesajIzleyici(IConfiguration config) : SaveChangesIntercepto
                 ReferenceEquals(g.WhatsAppMessage, entry) || ReferenceEquals(g.InstagramMessage, entry)))
                 db.Add(row);
         }
-        return new(result);
+        return result;
     }
 
     private static string Durum(string direction) => direction == "Inbound" ? "Yeni" : "Personel";

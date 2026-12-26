@@ -1,3 +1,4 @@
+using api_kiralama.Services.YapayZeka;
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using api_kiralama.Data;
@@ -25,21 +26,21 @@ public sealed class SatisAyarlari
     public string Mod(bool wa) => wa ? WhatsApp : Instagram;
 }
 
-public sealed class SatisAyarServisi(AppDbContext db, IConfiguration config)
+public sealed class SatisAyarServisi(AppDbContext db, AiPanel panel)
 {
-    public bool Acik => config.GetValue<bool>("AiSatis:Enabled");
-    public bool Canli => config.GetValue<bool>("AiSatis:LiveSend");
-    public string? Site => config["AiSatis:CustomerSiteUrl"]?.TrimEnd('/');
+    public bool Acik => panel.Ayar.Aktif;
+    public bool Canli => panel.Ayar.Canli;
+    public string? Site => panel.Ayar.Site?.TrimEnd('/');
     public bool LinkHazir => Uri.TryCreate(Site, UriKind.Absolute, out var url)
         && url.Scheme == "https" && url.UserInfo == "" && url.Query == "" && url.Fragment == "";
-    public bool ModelHazir => !string.IsNullOrWhiteSpace(config["VillaOtomasyon:OpenAI:ApiKey"])
+    public bool ModelHazir => !string.IsNullOrWhiteSpace(panel.OpenAiKey)
         && !string.IsNullOrWhiteSpace(Model);
-    public string? Model => config["AiSatis:Model"] ?? config["VillaOtomasyon:OpenAI:Model"];
+    public string? Model => panel.SatisModel;
 
     public bool Izinli(string key)
     {
-        var ids = config["AiSatis:AllowedChats"];
-        return ids == "*" || (ids ?? "").Split(',', StringSplitOptions.TrimEntries).Contains(key);
+        return panel.Ayar.Kapsam == "Tum" ||
+            panel.Ayar.Kapsam == "Secili" && panel.Ayar.Sohbetler.Contains(key);
     }
 
     public async Task<(SatisAyarlari Ayar, DateTime Degisim)> Oku(CancellationToken ct)

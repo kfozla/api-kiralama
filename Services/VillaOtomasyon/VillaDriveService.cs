@@ -1,3 +1,4 @@
+using api_kiralama.Services.YapayZeka;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
@@ -11,14 +12,16 @@ namespace api_kiralama.Services.VillaOtomasyon;
 public class VillaDriveService
 {
     private const string BaseUrl = "https://www.googleapis.com/drive/v3/files";
+    private readonly AiPanel _panel;
     private readonly IConfiguration _configuration;
     private readonly HttpClient _http;
     private static readonly Regex IdPattern = new("^[a-zA-Z0-9_-]{1,200}$");
     private string? _token;
 
-    public VillaDriveService(IConfiguration configuration, IHttpClientFactory factory)
+    public VillaDriveService(IConfiguration configuration, AiPanel panel, IHttpClientFactory factory)
     {
         _configuration = configuration;
+        _panel = panel;
         _http = factory.CreateClient("VillaDrive");
     }
 
@@ -89,7 +92,7 @@ public class VillaDriveService
     {
         // Herkese açık klasörler için API key önceliklidir.
         // API key yoksa mevcut servis hesabı yöntemi kullanılır.
-        var apiKey = _configuration["VillaOtomasyon:Drive:ApiKey"]?.Trim();
+        var apiKey = _panel.DriveKey;
         var token = string.IsNullOrWhiteSpace(apiKey)
             ? await TokenAsync(ct)
             : null;

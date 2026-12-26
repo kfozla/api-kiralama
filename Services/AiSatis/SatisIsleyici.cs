@@ -1,3 +1,4 @@
+using api_kiralama.Services.YapayZeka;
 using System.Data;
 using System.Text.Json;
 using api_kiralama.Data;
@@ -10,7 +11,7 @@ using Microsoft.EntityFrameworkCore;
 namespace api_kiralama.Services.AiSatis;
 
 public sealed class SatisIsleyici(
-    AppDbContext db, SatisAyarServisi ayarlar, SatisMotoru motor,
+    AppDbContext db, AiPanel panel, SatisAyarServisi ayarlar, SatisMotoru motor,
     INiyetOkuyucu ai, VillaTeklifServisi teklifler, KanalMesajServisi mesajlar,
     IServiceProvider services, IHubContext<OperationsHub> hub, ILogger<SatisIsleyici> logger)
 {
@@ -55,6 +56,10 @@ public sealed class SatisIsleyici(
         var sinir = DateTime.UtcNow.AddSeconds(-ayar.BeklemeSaniye);
         var isler = kanal.Isler(db);
         var bekleyen = isler.Where(x => x.Durum == "Yeni");
+        // Kapalı veya önceki izinlerle oluşturulmuş işleri yeni ayarlara taşımayın.
+        if (panel.Baslangic is DateTime gecis)
+            await bekleyen.Where(g => g.OlusturmaUtc <= gecis)
+                .ExecuteUpdateAsync(s => s.SetProperty(g => g.Durum, "Pasif"), ct);
         var grup = await bekleyen.OrderByDescending(g => g.Id).Take(21).ToListAsync(ct);
         if (grup.Count == 0 || grup[0].OlusturmaUtc > sinir) return false;
         var son = grup[0];
@@ -127,7 +132,7 @@ public sealed class SatisIsleyici(
         await using (var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct))
         {
             // Model çağrısı sırasında gelen yeni mesaj, devir veya ayar değişikliği eski yanıtı iptal eder.
-            if ((await ayarlar.Oku(ct)).Degisim != degisim ||
+            if (!await panel.Guncel(ct) || (await ayarlar.Oku(ct)).Degisim != degisim ||
                 await bekleyen.AnyAsync(x => x.Id > son.Id, ct) ||
                 await kanal.PersonelYazdi(db, sohbet.DevirUtc, ct) ||
                 await db.Set<AiSohbet>().AnyAsync(x => x.Anahtar == kanal.Key && x.Surum != sohbet.Surum, ct))
@@ -199,7 +204,7 @@ public sealed class SatisIsleyici(
 
         if (canli)
         {
-            var izin = tarih > DateTime.UtcNow.AddHours(-24) &&
+            var izin = await panel.Guncel(ct) && tarih > DateTime.UtcNow.AddHours(-24) &&
                 (await ayarlar.Oku(ct)).Degisim == degisim &&
                 !await kanal.PersonelYazdi(db, sohbet.DevirUtc, ct) &&
                 !await db.Set<AiSohbet>().AnyAsync(x => x.Anahtar == kanal.Key && x.Surum != sohbet.Surum, ct) &&

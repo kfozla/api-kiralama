@@ -76,6 +76,7 @@ public class AppDbContext:DbContext
         api_kiralama.Services.Fatura.FaturaModel.Kur(modelBuilder);
         modelBuilder.Entity<api_kiralama.Services.Fatura.NesPanelKaydi>().ToTable("NesAyarlari");
         modelBuilder.Entity<api_kiralama.Services.Fatura.NesProfilKaydi>().ToTable("NesOrtamAyarlari");
+        modelBuilder.Entity<api_kiralama.Services.YapayZeka.AiPanelKaydi>().ToTable("YapayZekaAyarlari");
         modelBuilder.Entity<AiSatisAyar>().ToTable("AiSatisAyarlari");
         modelBuilder.Entity<AiGorev>().ToTable("AiGorevler");
         modelBuilder.Entity<AiSohbet>().ToTable("AiSohbetler");

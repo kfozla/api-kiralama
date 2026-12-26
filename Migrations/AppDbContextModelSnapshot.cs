@@ -1912,6 +1912,42 @@ namespace api_kiralama.Migrations
                     b.ToTable("NesOrtamAyarlari", (string)null);
                 });
 
+            modelBuilder.Entity("api_kiralama.Services.YapayZeka.AiPanelKaydi", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("Aktif")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("Ayarlar")
+                        .IsRequired()
+                        .HasColumnType("longtext");
+
+                    b.Property<DateTime>("DegisimUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<long>("Degistiren")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("DriveSifre")
+                        .HasColumnType("longtext");
+
+                    b.Property<string>("OpenAiSifre")
+                        .HasColumnType("longtext");
+
+                    b.Property<DateTime?>("SatisBaslangicUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("Surum")
+                        .IsConcurrencyToken()
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("YapayZekaAyarlari", (string)null);
+                });
+
             modelBuilder.Entity("EmlakEmlakOzellik", b =>
                 {
                     b.HasOne("api_kiralama.Models.EmlakOzellik", null)
