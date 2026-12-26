@@ -50,6 +50,10 @@ jobs:
           name: backend-publish
           path: ./publish
 
+      - name: Playwright Node Permission
+        run: |
+          chmod +x ./publish/.playwright/node/linux-x64/node
+
       - name: Deploy to EC2
         run: |
           mkdir -p /home/githubrunner/deploy-payload
