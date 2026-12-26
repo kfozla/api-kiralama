@@ -24,6 +24,7 @@ efbundle.exe
 .env.*
 appsettings.Production.json
 appsettings.Development.local.json
+appsettings.Development.json
 appsettings.json
 *.pem
 *.pfx
