@@ -238,6 +238,8 @@ public class Program
         
         builder.Services.AddVillaOtomasyon();
         builder.Services.AddScoped<api_kiralama.Services.YapayZeka.AiPanel>();
+        builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
+        builder.Services.AddSingleton<api_kiralama.Services.YapayZeka.AiSayac>();
         builder.Services.AddNesFatura();
 
 

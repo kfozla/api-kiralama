@@ -67,6 +67,7 @@ public sealed class AiSatisController(
         {
             cevap = await motor.Isle(h, input.Mesaj.Trim(), input.Kanal == "wa" ? "905550000000" : null, ayar, ct);
         }
+        catch (AiLimitHatasi ex) { return Conflict(new { message = ex.Message }); }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             return StatusCode(502, new { message = "Model veya portföy kontrolü tamamlanamadı.",

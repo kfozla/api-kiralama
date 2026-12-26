@@ -16,7 +16,7 @@ public interface INiyetOkuyucu
 }
 
 public sealed class NiyetOkuyucu(AppDbContext db, AiPanel panel,
-    SatisAyarServisi settings, IHttpClientFactory factory) : INiyetOkuyucu
+    SatisAyarServisi settings, IHttpClientFactory factory, AiSayac sayac) : INiyetOkuyucu
 {
     public int Token { get; private set; }
 
@@ -73,7 +73,7 @@ public sealed class NiyetOkuyucu(AppDbContext db, AiPanel panel,
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", panel.OpenAiKey);
         req.Content = JsonContent.Create(payload);
         using var http = factory.CreateClient("VillaOpenAI");
-        using var res = await http.SendAsync(req, ct);
+        using var res = await sayac.Gonder(http, req, panel.SatisKaynak, ct);
         res.EnsureSuccessStatusCode();
         using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
         var root = doc.RootElement;

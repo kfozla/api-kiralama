@@ -31,6 +31,7 @@ public sealed class SatisIsleyici(
         if (ilk == null) return false;
 
         var kanal = new Kanal(ilk.Wa, ilk.Id);
+        panel.SatisKaynak = kanal.Wa ? "WhatsApp" : "Instagram";
         try
         {
             return await Isle(kanal, ayar, degisim, ct);
@@ -120,6 +121,15 @@ public sealed class SatisIsleyici(
                 var gecmis = await SohbetGecmisi.Oku(db, kanal, gelen.Min(m => m.Id), timeout.Token);
                 cevap = await motor.Isle(h, metin, kanal.Wa ? alici.Musteri : null, ayar, timeout.Token, gecmis);
             }
+        }
+        catch (AiLimitHatasi)
+        {
+            // Müşteriye mali bilgi veya otomatik yanıt gönderme.
+            await secili.ExecuteUpdateAsync(s => s.SetProperty(x => x.Durum, "Pasif")
+                .SetProperty(x => x.Hata, "AiButce"), ct);
+            await Durdur(kanal, "Yapay zekâ bütçesi", ct);
+            await Bildir(kanal, ct);
+            return true;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
