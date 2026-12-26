@@ -24,6 +24,8 @@ public sealed class SmsAyarlari
 public sealed class SmsGonderim
 {
     public long Id { get; set; }
+    public bool? Sandbox { get; set; }
+    public int? NetgsmSurum { get; set; }
     public int RezervasyonId { get; set; }
     [MaxLength(60)] public string OlayAnahtari { get; set; } = ""; // e.g. ONAY:v1 or manuel one-time
     [MaxLength(25)] public string Telefon { get; set; } = "";

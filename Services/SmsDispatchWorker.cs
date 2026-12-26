@@ -32,7 +32,7 @@ public sealed class SmsDispatchWorker : BackgroundService
     {
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var sms = scope.ServiceProvider.GetRequiredService<INetgsmSmsClient>();
+        var sms = scope.ServiceProvider.GetRequiredService<NetgsmPanel>();
         // The master switch is also checked at dispatch time.
         var settings = await db.Set<SmsAyarlari>().AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, ct);
         if (settings?.Aktif != true) return;
@@ -75,9 +75,9 @@ public sealed class SmsDispatchWorker : BackgroundService
                 continue;
             }
             SmsApiResult result;
-            try { result = await sms.SendAsync(row.Telefon, row.Mesaj, "goksoft-sms-" + row.Id, ct); }
-            catch (Exception ex) { _logger.LogWarning(ex, "SMS beklenmeyen belirsiz sonuc, id={SmsId}", id); result = new(false, null, "Beklenmeyen API hatasi; manuel kontrol gerekli", true); }
-            row.Durum = result.Accepted ? "Accepted" : (result.Ambiguous ? "Uncertain" : "Failed");
+            try { result = await sms.Gonder(row, ct); }
+            catch (Exception ex) { _logger.LogWarning("SMS beklenmeyen belirsiz sonuc, id={SmsId}, hata={Tur}", id, ex.GetType().Name); result = new(false, null, "Beklenmeyen API hatasi; manuel kontrol gerekli", true); }
+            row.Durum = result.Blocked ? "Blocked" : result.Accepted ? "Accepted" : (result.Ambiguous ? "Uncertain" : "Failed");
             row.JobId = result.JobId;
             row.Hata = result.Error;
             row.TamamlanmaUtc = DateTime.UtcNow;

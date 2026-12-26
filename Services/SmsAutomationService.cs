@@ -12,7 +12,15 @@ public sealed record SmsRezervasyonBilgisi(
 public sealed class SmsAutomationService
 {
     private readonly AppDbContext _db;
-    public SmsAutomationService(AppDbContext db) => _db = db;
+    private readonly NetgsmPanel _panel;
+    public SmsAutomationService(AppDbContext db, NetgsmPanel panel) { _db = db; _panel = panel; }
+    private async Task<bool> Ekle(SmsGonderim row, CancellationToken ct)
+    {
+        var ready = await _panel.Hazirla(row, ct);
+        _db.SmsGonderimler.Add(row);
+        await _db.SaveChangesAsync(ct);
+        return ready;
+    }
 
     public async Task<SmsAyarlari> GetSettingsAsync(CancellationToken ct = default)
     {
@@ -45,14 +53,11 @@ public sealed class SmsAutomationService
             .Replace("{Cikis}", reservation.Cikis.ToString("dd.MM.yyyy"))
             .Replace("{RezervasyonNo}", reservation.RezervasyonId.ToString());
         if (body.Length > 2500) throw new InvalidOperationException("SMS mesaji cok uzun.");
-        _db.Set<SmsGonderim>().Add(new SmsGonderim
+        return await Ekle(new SmsGonderim
         {
             RezervasyonId = reservation.RezervasyonId, OlayAnahtari = key,
             Telefon = normalized, Mesaj = body
-        });
-        // The caller's existing transaction, if any, must commit this together with approval.
-        await _db.SaveChangesAsync(ct);
-        return true;
+        }, ct);
     }
     // Must be called BEFORE cancellation transaction commit. Reservation data is the
     // original reservation (before status change); only a real transition triggers it.
@@ -86,12 +91,10 @@ public sealed class SmsAutomationService
         if (exists) return false;
         string text = Render(template, r);
         if (text.Length > 1800) throw new InvalidOperationException("SMS mesaji cok uzun.");
-        _db.Set<SmsGonderim>().Add(new SmsGonderim {
+        return await Ekle(new SmsGonderim {
             RezervasyonId = r.RezervasyonId, OlayAnahtari = key,
             Telefon = phone, Mesaj = text
-        });
-        await _db.SaveChangesAsync(ct);
-        return true;
+        }, ct);
     }
 
     private static string Render(string template, SmsRezervasyonBilgisi r) => template

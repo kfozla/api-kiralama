@@ -1044,6 +1044,62 @@ namespace api_kiralama.Migrations
                     b.ToTable("IsletmeAyarlari");
                 });
 
+            modelBuilder.Entity("api_kiralama.Models.NetgsmAyar", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("Bagli")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("CanliBaslik")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("varchar(50)");
+
+                    b.Property<DateTime?>("CanliDogrulamaUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<bool>("CanliGonderim")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("CanliSifreli")
+                        .HasColumnType("longtext");
+
+                    b.Property<DateTime>("DegisimUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<long>("Degistiren")
+                        .HasColumnType("bigint");
+
+                    b.Property<bool>("Sandbox")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<int>("Surum")
+                        .IsConcurrencyToken()
+                        .HasColumnType("int");
+
+                    b.Property<string>("TestBaslik")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("varchar(50)");
+
+                    b.Property<DateTime?>("TestDogrulamaUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("TestKullanici")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("varchar(128)");
+
+                    b.Property<string>("TestSifreli")
+                        .HasColumnType("longtext");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("NetgsmAyarlari");
+                });
+
             modelBuilder.Entity("api_kiralama.Models.OlusturulanRapor", b =>
                 {
                     b.Property<int>("Id")
@@ -1459,6 +1515,9 @@ namespace api_kiralama.Migrations
                         .HasMaxLength(2500)
                         .HasColumnType("varchar(2500)");
 
+                    b.Property<int?>("NetgsmSurum")
+                        .HasColumnType("int");
+
                     b.Property<string>("OlayAnahtari")
                         .IsRequired()
                         .HasMaxLength(60)
@@ -1469,6 +1528,9 @@ namespace api_kiralama.Migrations
 
                     b.Property<int>("RezervasyonId")
                         .HasColumnType("int");
+
+                    b.Property<bool?>("Sandbox")
+                        .HasColumnType("tinyint(1)");
 
                     b.Property<DateTime?>("TamamlanmaUtc")
                         .HasColumnType("datetime(6)");

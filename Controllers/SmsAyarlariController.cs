@@ -4,7 +4,7 @@ using api_kiralama.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
+
 
 namespace api_kiralama.Controllers;
 
@@ -15,25 +15,26 @@ public sealed record SmsAyarUpdate(
     bool CikisHatirlatmaAktif, int CikisHatirlatmaGunOnce, string CikisHatirlatmaSaat, string CikisMesajSablonu);
 
 [ApiController]
-[Authorize] // IMPORTANT: apply your real ADMIN permission policy/role here
+[Authorize]
 [Route("api/sms-ayarlari")]
 public sealed class SmsAyarlariController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly SmsAutomationService _automation;
-    private readonly NetgsmOptions _netgsm;
-    public SmsAyarlariController(AppDbContext db, SmsAutomationService automation, IOptions<NetgsmOptions> netgsm)
-    { _db = db; _automation = automation; _netgsm = netgsm.Value; }
+    private readonly NetgsmPanel _netgsm;
+    public SmsAyarlariController(AppDbContext db, SmsAutomationService automation, NetgsmPanel netgsm)
+    { _db = db; _automation = automation; _netgsm = netgsm; }
 
     [HttpGet]
     public async Task<IActionResult> Get(CancellationToken ct)
     {
         var a = await _automation.GetSettingsAsync(ct);
+        var baglanti = await _netgsm.Oku(ct);
         return Ok(new { a.Aktif, a.OnayOtomatikGonder, a.OnayMesajSablonu, a.IptalOtomatikGonder, a.IptalMesajSablonu,
             a.GirisHatirlatmaAktif, a.GirisHatirlatmaGunOnce, girisHatirlatmaSaat = a.GirisHatirlatmaSaat.ToString(@"hh\:mm"), a.GirisMesajSablonu,
             a.CikisHatirlatmaAktif, a.CikisHatirlatmaGunOnce, cikisHatirlatmaSaat = a.CikisHatirlatmaSaat.ToString(@"hh\:mm"), a.CikisMesajSablonu,
-            ortam = _netgsm.Sandbox ? "sandbox" : "production", sender = _netgsm.Sender,
-            productionAllowed = _netgsm.ProductionAllowed });
+            ortam = baglanti.Sandbox ? "sandbox" : "production", sender = NetgsmPanel.Baslik(baglanti),
+            productionAllowed = _netgsm.Izin, netgsmHazir = _netgsm.Acik(baglanti) });
     }
 
     [HttpPut]
@@ -76,7 +77,7 @@ public sealed class SmsAyarlariController : ControllerBase
     {
         var items = await _db.Set<SmsGonderim>().AsNoTracking()
             .OrderByDescending(x => x.Id).Take(Math.Clamp(take, 1, 100))
-            .Select(x => new { x.Id, x.RezervasyonId, x.Durum, x.JobId, x.Hata, x.OlusturulmaUtc, x.TamamlanmaUtc,
+            .Select(x => new { x.Id, x.RezervasyonId, x.Sandbox, x.NetgsmSurum, x.Durum, x.JobId, x.Hata, x.OlusturulmaUtc, x.TamamlanmaUtc,
                 telefonSon4 = x.Telefon.Length >= 4 ? x.Telefon.Substring(x.Telefon.Length-4) : "" })
             .ToListAsync(ct);
         return Ok(items);
