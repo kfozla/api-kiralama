@@ -8,7 +8,13 @@ public static class NesKayit
 {
     public static IServiceCollection AddNesFatura(this IServiceCollection services)
     {
-        services.AddSingleton<NesAyar>();
+        services.AddScoped<NesPanel>();
+        services.AddScoped<NesAyar>(sp=>sp.GetRequiredService<NesPanel>().Anlik());
+        services.AddHttpClient<NesBaglanti>(c=>{
+            c.Timeout=TimeSpan.FromSeconds(12);
+            c.MaxResponseContentBufferSize=4*1024*1024;
+        }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler
+        {AllowAutoRedirect=false,UseCookies=false});
         services.AddScoped<FaturaServisi>();
         services.AddHttpClient<IEBelgeProvider,NesClient>(c =>
         {
@@ -33,12 +39,12 @@ public sealed class NesHataAttribute : ExceptionFilterAttribute
     }
 }
 
-public sealed class FaturaDurumWorker(IServiceScopeFactory scopes, IConfiguration config,
+public sealed class FaturaDurumWorker(IServiceScopeFactory scopes,
     ILogger<FaturaDurumWorker> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
-        if(!config.GetValue<bool>("Nes:Aktif") || !config.GetValue("Nes:DurumTakibi",true)) return;
+
         using var timer=new PeriodicTimer(TimeSpan.FromMinutes(1));
         while(await timer.WaitForNextTickAsync(stop))
         {
@@ -47,7 +53,9 @@ public sealed class FaturaDurumWorker(IServiceScopeFactory scopes, IConfiguratio
                 long[] ids;
                 using(var scope=scopes.CreateScope())
                 {
-                    scope.ServiceProvider.GetRequiredService<NesAyar>().Hazir();
+                    var ayar=scope.ServiceProvider.GetRequiredService<NesAyar>();
+                    if(!ayar.Aktif||!ayar.DurumTakibi||ayar.AnahtarAcmaHatasi)continue;
+                    ayar.Hazir();
                     var servis=scope.ServiceProvider.GetRequiredService<FaturaServisi>();
                     var simdi=DateTime.UtcNow;
                     ids=await servis.Kayitlar.AsNoTracking().Where(x=>x.SorguUtc<=simdi)
@@ -57,6 +65,8 @@ public sealed class FaturaDurumWorker(IServiceScopeFactory scopes, IConfiguratio
                 {
                     stop.ThrowIfCancellationRequested();
                     using var scope=scopes.CreateScope();
+                    var current=scope.ServiceProvider.GetRequiredService<NesAyar>();
+                    if(!current.Aktif||!current.DurumTakibi)break;
                     try { await scope.ServiceProvider.GetRequiredService<FaturaServisi>().Sorgula(id,"Sistem",stop); }
                     catch(FaturaHatasi hata)
                     {

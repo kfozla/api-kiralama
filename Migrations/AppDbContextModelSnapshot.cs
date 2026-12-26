@@ -1852,6 +1852,66 @@ namespace api_kiralama.Migrations
                     b.ToTable("NesFaturalar", (string)null);
                 });
 
+            modelBuilder.Entity("api_kiralama.Services.Fatura.NesPanelKaydi", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("Aktif")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<DateTime>("DegisimUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Degistiren")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<bool>("DurumTakibi")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("Ortam")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("varchar(8)");
+
+                    b.Property<int>("Surum")
+                        .IsConcurrencyToken()
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("NesAyarlari", (string)null);
+                });
+
+            modelBuilder.Entity("api_kiralama.Services.Fatura.NesProfilKaydi", b =>
+                {
+                    b.Property<string>("Ortam")
+                        .HasMaxLength(8)
+                        .HasColumnType("varchar(8)");
+
+                    b.Property<string>("Bilgi")
+                        .IsRequired()
+                        .HasColumnType("longtext");
+
+                    b.Property<int>("NesPanelKaydiId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Sifreli")
+                        .IsRequired()
+                        .HasColumnType("longtext");
+
+                    b.Property<DateTime?>("SonKontrolUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.HasKey("Ortam");
+
+                    b.HasIndex("NesPanelKaydiId");
+
+                    b.ToTable("NesOrtamAyarlari", (string)null);
+                });
+
             modelBuilder.Entity("EmlakEmlakOzellik", b =>
                 {
                     b.HasOne("api_kiralama.Models.EmlakOzellik", null)
@@ -2140,6 +2200,15 @@ namespace api_kiralama.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
+            modelBuilder.Entity("api_kiralama.Services.Fatura.NesProfilKaydi", b =>
+                {
+                    b.HasOne("api_kiralama.Services.Fatura.NesPanelKaydi", null)
+                        .WithMany("Profiller")
+                        .HasForeignKey("NesPanelKaydiId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("api_kiralama.Models.AnasayfaBolum", b =>
                 {
                     b.Navigation("Emlaklar");
@@ -2173,6 +2242,11 @@ namespace api_kiralama.Migrations
             modelBuilder.Entity("api_kiralama.Models.WhatsAppConversation", b =>
                 {
                     b.Navigation("Messages");
+                });
+
+            modelBuilder.Entity("api_kiralama.Services.Fatura.NesPanelKaydi", b =>
+                {
+                    b.Navigation("Profiller");
                 });
 #pragma warning restore 612, 618
         }

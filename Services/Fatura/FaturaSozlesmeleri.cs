@@ -68,6 +68,17 @@ public sealed class NesAyar
     public Taraf Satici { get; }
     public Uri Adres => new(Canli ? "https://api.nes.com.tr/" : "https://apitest.nes.com.tr/");
 
+    public bool AnahtarAcmaHatasi {get;init;}
+    public bool GelenAktif {get;}=true;
+    public bool DurumTakibi {get;}=true;
+    internal NesAyar(NesPanelKaydi k,NesProfil p,string key,bool maliOnay)
+    {
+        Ortam=k.Ortam; Aktif=k.Aktif; ApiKey=key; DurumTakibi=k.DurumTakibi;
+        Gonderici=p.Gonderici; ArsivSerisi=p.ArsivSerisi; FaturaSerisi=p.FaturaSerisi;
+        Kdv=p.Kdv; Satici=p.Satici; GelenAktif=p.GelenAktif;
+        YazmaAcik=Aktif&&key.Length>0&&p.GonderimAcik&&(!Canli||maliOnay);
+    }
+
     public NesAyar(IConfiguration cfg)
     {
         var n = cfg.GetSection("Nes");
