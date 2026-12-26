@@ -102,6 +102,7 @@ public sealed partial class SatisMotoru(AppDbContext db, INiyetOkuyucu ai, Villa
         {
             Cagri c;
             try { c = await ai.Sec(tur, ayar.RezervasyonAc, ct); }
+            catch (api_kiralama.Services.YapayZeka.AiLimitHatasi) { throw; }
             catch (Exception) when (son != null && !ct.IsCancellationRequested)
             {
                 return Sonuc(son, null, ayar);

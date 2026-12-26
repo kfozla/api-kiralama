@@ -62,6 +62,7 @@ public sealed class AiPanel(AppDbContext db, IConfiguration env, IDataProtection
     private AiTercih? ayar;
     private readonly IDataProtector open = protection.CreateProtector("Nastaria.AiPanel.OpenAI.v1");
     private readonly IDataProtector drive = protection.CreateProtector("Nastaria.AiPanel.Drive.v1");
+    internal string SatisKaynak { get; set; } = "Deneme";
     public int Surum => row?.Surum ?? 0;
     public DateTime? Baslangic => row?.SatisBaslangicUtc;
     public AiTercih Ayar => ayar ?? throw new InvalidOperationException("AI ayarları yüklenmedi.");

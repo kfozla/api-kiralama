@@ -19,6 +19,7 @@ public class VillaAiAnalizService
     private static readonly SemaphoreSlim AnalysisSlots = new(2, 2);
     private readonly AppDbContext _context;
     private readonly AiPanel _panel;
+    private readonly AiSayac _sayac;
     private readonly IConfiguration _configuration;
     private readonly VillaGuvenliWebService _web;
     private readonly HttpClient _http;
@@ -27,13 +28,14 @@ public class VillaAiAnalizService
     private readonly ILogger<VillaAiAnalizService>? _logger;
 
     public VillaAiAnalizService(
-        AppDbContext context, IConfiguration configuration, AiPanel panel,
+        AppDbContext context, IConfiguration configuration, AiPanel panel, AiSayac sayac,
         VillaGuvenliWebService web, IHttpClientFactory factory, VillaBrowserService browser,
         ILogger<VillaAiAnalizService>? logger = null)
     {
         _context = context;
         _configuration = configuration;
         _panel = panel;
+        _sayac = sayac;
         _web = web;
         _browser = browser;
         _logger = logger;
@@ -428,6 +430,7 @@ public class VillaAiAnalizService
                 var reason = ex switch
                 {
                     System.TimeoutException or OperationCanceledException => "zaman aşımı",
+                    AiLimitHatasi => ex.Message,
                     JsonException => "geçersiz yanıt biçimi",
                     InvalidOperationException when ex.Message.StartsWith("OpenAI analiz isteği başarısız.", StringComparison.Ordinal)
                         => ex.Message,
@@ -613,7 +616,7 @@ public class VillaAiAnalizService
         return buffer.ToString();
     }
 
-    private async Task<HttpResponseMessage> SendOpenAiAsync(object payload, string key,
+    private async Task<HttpResponseMessage> SendOpenAiAsync(object payload, string key, string kaynak,
         CancellationToken ct, Action<int> onRetry)
     {
         var attempts = Math.Clamp(_panel.Ayar.Deneme, 1, 4);
@@ -623,7 +626,7 @@ public class VillaAiAnalizService
                 "https://api.openai.com/v1/chat/completions");
             message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
             message.Content = JsonContent.Create(payload);
-            var response = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct);
+            var response = await _sayac.Gonder(_http, message, kaynak, ct);
             var status = (int)response.StatusCode;
             if (attempt >= attempts || status is not (429 or 500 or 502 or 503 or 504))
                 return response;
@@ -687,7 +690,8 @@ public class VillaAiAnalizService
         };
 
         var retryCount = 0;
-        using var response = await SendOpenAiAsync(payload, key, timeout.Token, n => retryCount = n);
+        var kaynak = request.BilgileriCek ? "VillaBilgi" : request.FiyatlariCek ? "VillaFiyat" : "VillaTakvim";
+        using var response = await SendOpenAiAsync(payload, key, kaynak, timeout.Token, n => retryCount = n);
         if (!response.IsSuccessStatusCode)
             throw new InvalidOperationException($"OpenAI analiz isteği başarısız. HTTP {(int)response.StatusCode}; tekrar deneme: {retryCount}");
 

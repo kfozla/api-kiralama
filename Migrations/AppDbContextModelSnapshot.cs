@@ -52,6 +52,49 @@ namespace api_kiralama.Migrations
                     b.ToTable("EmlakOneCikanOzellikIliskileri", (string)null);
                 });
 
+            modelBuilder.Entity("api_kiralama.Models.AiButce", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("DegisimUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<long?>("Degistiren")
+                        .HasColumnType("bigint");
+
+                    b.Property<bool>("Durdur")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<long>("LimitSent")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("Sira")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Surum")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Tarifeler")
+                        .IsRequired()
+                        .HasColumnType("longtext");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("AiButce", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Durdur = false,
+                            LimitSent = 0L,
+                            Sira = 0L,
+                            Surum = 0,
+                            Tarifeler = "[]"
+                        });
+                });
+
             modelBuilder.Entity("api_kiralama.Models.AiGorev", b =>
                 {
                     b.Property<long>("Id")
@@ -101,6 +144,74 @@ namespace api_kiralama.Migrations
                     b.HasIndex("Durum", "OlusturmaUtc");
 
                     b.ToTable("AiGorevler", (string)null);
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.AiKullanim", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("Ay")
+                        .HasColumnType("int");
+
+                    b.Property<long>("Ayrilan")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("BaslamaUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("Cikis")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("CikisFiyati")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Durum")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)");
+
+                    b.Property<int>("Giris")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("GirisFiyati")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Gun")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("HttpKod")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Kaynak")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<string>("Model")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("varchar(128)");
+
+                    b.Property<int>("Onbellek")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("OnbellekFiyati")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("Tutar")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Ay", "Durum");
+
+                    b.HasIndex("Ay", "Gun");
+
+                    b.ToTable("AiKullanimlar", (string)null);
                 });
 
             modelBuilder.Entity("api_kiralama.Models.AiSatisAyar", b =>

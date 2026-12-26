@@ -74,6 +74,8 @@ public class AppDbContext:DbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.Entity<AiButce>().ToTable("AiButce").HasData(new AiButce { Id = 1 });
+        modelBuilder.Entity<AiKullanim>().ToTable("AiKullanimlar");
         api_kiralama.Services.Fatura.FaturaModel.Kur(modelBuilder);
         modelBuilder.Entity<api_kiralama.Services.Fatura.NesPanelKaydi>().ToTable("NesAyarlari");
         modelBuilder.Entity<api_kiralama.Services.Fatura.NesProfilKaydi>().ToTable("NesOrtamAyarlari");
