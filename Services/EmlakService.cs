@@ -251,6 +251,7 @@ public class EmlakService
 
         foreach (var emlak in result.Items)
         {
+            emlak.KapakOnizlemeUrl = _fotografS3Service.GetPhotoUrl(emlak.KapakFotografUrl);
             emlak.KapakFotografUrl =
                 _fotografS3Service.GetThumbUrl(
                     emlak.KapakFotografUrl);
@@ -276,6 +277,7 @@ public class EmlakService
 
         foreach (var emlak in result.Items)
         {
+            emlak.KapakOnizlemeUrl = _fotografS3Service.GetPhotoUrl(emlak.KapakFotografUrl);
             emlak.KapakFotografUrl =
                 _fotografS3Service.GetThumbUrl(
                     emlak.KapakFotografUrl);

@@ -10,6 +10,7 @@ namespace api_kiralama.Services;
 public class RezervasyonService
 {
     private readonly AppDbContext _context;
+    private readonly EmlakFotografS3Service _photos;
     private readonly RezervasyonRepository _repository;
     private readonly EmlakFiyatRepository _fiyatRepository;
     private readonly EmlakTakvimLock _takvimLock;
@@ -19,13 +20,15 @@ public class RezervasyonService
         AppDbContext context,
         RezervasyonRepository repository,
         EmlakFiyatRepository fiyatRepository,
-        EmlakTakvimLock takvimLock, SmsAutomationService smsAutomation)
+        EmlakTakvimLock takvimLock, SmsAutomationService smsAutomation,
+        EmlakFotografS3Service photos)
     {
         _context = context;
         _repository = repository;
         _fiyatRepository = fiyatRepository;
         _takvimLock = takvimLock;
         _smsAutomation = smsAutomation;
+        _photos = photos;
     }
 
     public Task<List<Rezervasyon>> GetAllAsync()
@@ -61,7 +64,36 @@ public class RezervasyonService
             );
         }
 
-        return await _repository.GetPagedAsync(request);
+        var result = await _repository.GetPagedAsync(request);
+        var ids = result.Items.Select(r => r.EmlakId).Distinct().ToArray();
+        if (ids.Length == 0) return result;
+
+        // One lookup for the current page. A missing cover never removes a reservation.
+        var villas = await (
+            from e in _context.Emlaklar.AsNoTracking()
+            where ids.Contains(e.Id) && !e.IsDeleted
+            join b in _context.Bolgeler on e.BolgeId equals b.Id into regions
+            from region in regions.DefaultIfEmpty()
+            select new
+            {
+                e.Id,
+                Region = region == null ? null : region.Ad,
+                Cover = _context.EmlakFotograflari
+                    .Where(f => f.EmlakId == e.Id && f.KapakMi)
+                    .OrderBy(f => f.Sira).ThenBy(f => f.Id)
+                    .Select(f => f.DosyaYolu)
+                    .FirstOrDefault()
+            }).ToDictionaryAsync(v => v.Id);
+
+        foreach (var row in result.Items)
+        {
+            if (!villas.TryGetValue(row.EmlakId, out var villa)) continue;
+            row.BolgeAdi = villa.Region;
+            row.KapakFotografUrl = _photos.GetThumbUrl(villa.Cover);
+            row.KapakOnizlemeUrl = _photos.GetPhotoUrl(villa.Cover);
+        }
+
+        return result;
     }
     
     public async Task<RezervasyonStatsResponse> GetStatsAsync()

@@ -34,6 +34,7 @@ public class RezervasyonController : ControllerBase
     }
     
     
+    [Microsoft.AspNetCore.Authorization.Authorize]
     [HttpGet("paged")]
     public async Task<IActionResult> GetPaged(
         [FromQuery] RezervasyonPagedRequest request)

@@ -18,6 +18,7 @@ public class EmlakListResponse
 
     public int BanyoSayısı { get; set; }
 
+    public string? KapakOnizlemeUrl { get; set; }
     public string? KapakFotografUrl { get; set; }
     
     public bool Yayinda { get; set; } 

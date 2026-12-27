@@ -10,6 +10,10 @@ public class RezervasyonListResponse
 
     public string EmlakAdi { get; set; } = string.Empty;
 
+    public string? BolgeAdi { get; set; }
+    public string? KapakFotografUrl { get; set; }
+    public string? KapakOnizlemeUrl { get; set; }
+
     public string MusteriAd { get; set; } = string.Empty;
     public string MusteriSoyad { get; set; } = string.Empty;
 
