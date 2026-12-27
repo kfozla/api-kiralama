@@ -256,12 +256,7 @@ public sealed class InstagramConversationsController : ControllerBase
             // Meta'da Human Agent erişimi onaylanmış olmalı.
             // Ayrıca mesaj gerçek bir insan tarafından yazılmalı.
             var humanAgentEnabled =
-                string.Equals(
-                    HttpContext.RequestServices
-                        .GetRequiredService<IConfiguration>()
-                        ["Instagram:HumanAgentEnabled"],
-                    "true",
-                    StringComparison.OrdinalIgnoreCase);
+                (await HttpContext.RequestServices.GetRequiredService<MetaPanel>().Oku(ct)).HumanAgentEnabled;
 
             if (!humanAgentEnabled)
             {

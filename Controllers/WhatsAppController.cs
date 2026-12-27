@@ -10,7 +10,7 @@ public sealed class WhatsAppController
     : WhatsAppWebhookController<AppDbContext>
 {
     public WhatsAppController(
-        IConfiguration configuration,
+        MetaPanel configuration,
         WhatsAppWebhookProcessor<AppDbContext> processor,
         ILogger<WhatsAppWebhookController<AppDbContext>> logger)
         : base(configuration, processor, logger)

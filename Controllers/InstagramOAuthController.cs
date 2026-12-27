@@ -11,20 +11,21 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 [ApiController]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 [Route("api/instagram/oauth")]
 public class InstagramOAuthController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly InstagramOAuthService _oauth;
     private readonly InstagramTokenProtector _protector;
-    private readonly IConfiguration _config;
+    private readonly MetaPanel _config;
     private readonly ILogger<InstagramOAuthController> _logger;
 
     public InstagramOAuthController(
         AppDbContext db,
         InstagramOAuthService oauth,
         InstagramTokenProtector protector,
-        IConfiguration config,
+        MetaPanel config,
         ILogger<InstagramOAuthController> logger)
     {
         _db = db;
@@ -46,13 +47,16 @@ public class InstagramOAuthController : ControllerBase
     [HttpGet("start")]
     public async Task<IActionResult> Start()
     {
+        var profil = await _config.Oku(HttpContext.RequestAborted);
+        var giris = profil.Giris(false);
+        if (!giris.Hazir) return Conflict(new { message = "Instagram OAuth ayarlarını tamamlayın." });
         var state = Convert.ToHexString(
             RandomNumberGenerator.GetBytes(32));
 
         _db.InstagramOAuthStates.Add(
             new InstagramOAuthState
             {
-                StateHash = HashState(state),
+                StateHash = HashState($"{profil.Surum}:{state}"),
                 ExpiresAt = DateTime.UtcNow.AddMinutes(10)
             });
 
@@ -61,7 +65,7 @@ public class InstagramOAuthController : ControllerBase
         return Ok(new
         {
             authorizationUrl =
-                _oauth.GetAuthorizationUrl(state)
+                _oauth.GetAuthorizationUrl(giris, state)
         });
     }
 
@@ -73,8 +77,10 @@ public class InstagramOAuthController : ControllerBase
         [FromQuery] string? error,
         CancellationToken ct)
     {
-        var frontend = _config["MetaOAuth:FrontendUrl"]!
-            .TrimEnd('/');
+        var profil = await _config.Oku(ct);
+        var giris = profil.Giris(false);
+        if (!giris.Hazir) return Conflict("Instagram OAuth ayarlarını kontrol edin.");
+        var frontend = profil.FrontendUrl;
 
         string ResultUrl(string status) =>
             $"{frontend}/ayarlar?tab=entegrasyonlar&instagram={status}";
@@ -83,7 +89,7 @@ public class InstagramOAuthController : ControllerBase
             return BadRequest("OAuth state eksik.");
 
         var now = DateTime.UtcNow;
-        var hash = HashState(state);
+        var hash = HashState($"{profil.Surum}:{state}");
 
         // State'i atomik olarak tek kullanimlik tuket.
         var affected = await _db.InstagramOAuthStates
@@ -107,12 +113,12 @@ public class InstagramOAuthController : ControllerBase
         {
             // 1. Authorization code -> SUAT
             var result = await _oauth.ExchangeCodeAsync(
-                code.TrimEnd('#'), ct);
+                giris, code.TrimEnd('#'), ct);
 
             // 2. Yetkili Instagram hesaplarini bul
             var accounts = await _oauth
                 .GetInstagramAccountsAsync(
-                    result.AccessToken, ct);
+                    giris, result.AccessToken, ct);
 
             if (accounts.Count == 0)
             {
@@ -165,7 +171,7 @@ public class InstagramOAuthController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogError(
-                ex, "Instagram OAuth failed.");
+                "Instagram OAuth failed. {ErrorType}", ex.GetType().Name);
 
             return Redirect(ResultUrl("failed"));
         }

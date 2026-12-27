@@ -11,14 +11,14 @@ public sealed class InstagramProfileService
 {
     private readonly HttpClient _http;
     private readonly AppDbContext _db;
-    private readonly IConfiguration _config;
+    private readonly MetaPanel _config;
     private readonly InstagramAccountTokenService _tokenService;
     private readonly ILogger<InstagramProfileService> _logger;
 
     public InstagramProfileService(
         HttpClient http,
         AppDbContext db,
-        IConfiguration config,
+        MetaPanel config,
         InstagramAccountTokenService tokenService,
         ILogger<InstagramProfileService> logger)
     {
@@ -57,7 +57,7 @@ public sealed class InstagramProfileService
         }
 
         var version =
-            _config["Instagram:GraphVersion"] ?? "v27.0";
+            (await _config.Oku(ct)).IgSurum;
 
         if (!Regex.IsMatch(version, @"^v\d+\.\d+$"))
         {

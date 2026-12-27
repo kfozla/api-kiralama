@@ -12,13 +12,13 @@ public sealed class WhatsAppAccountHealthService
     private readonly HttpClient _http;
     private readonly AppDbContext _db;
     private readonly WhatsAppAccountTokenService _tokens;
-    private readonly IConfiguration _config;
+    private readonly MetaPanel _config;
 
     public WhatsAppAccountHealthService(
         HttpClient http,
         AppDbContext db,
         WhatsAppAccountTokenService tokens,
-        IConfiguration config)
+        MetaPanel config)
     {
         _http = http;
         _db = db;
@@ -49,8 +49,7 @@ public sealed class WhatsAppAccountHealthService
 
         if (string.IsNullOrWhiteSpace(
             account.AccessTokenEncrypted) &&
-            _config["WhatsApp:LegacyPhoneNumberId"] !=
-                account.PhoneNumberId)
+            !(await _config.Oku(ct)).Manuel(account.PhoneNumberId))
         {
             return new
             {
@@ -61,7 +60,7 @@ public sealed class WhatsAppAccountHealthService
         }
 
         var version =
-            _config["WhatsApp:GraphVersion"] ?? "v27.0";
+            (await _config.Oku(ct)).WaSurum;
 
         if (!Regex.IsMatch(version, @"^v\d+\.\d+$"))
             throw new InvalidOperationException(

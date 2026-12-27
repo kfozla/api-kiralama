@@ -11,18 +11,18 @@ namespace api_kiralama.Controllers;
 [Route("api/whatsapp/webhook")]
 [AllowAnonymous] // Meta does not send your admin JWT; POST is authenticated by its HMAC signature.
 public class WhatsAppWebhookController<TDbContext>(
-    IConfiguration configuration,
+    MetaPanel configuration,
     WhatsAppWebhookProcessor<TDbContext> processor,
     ILogger<WhatsAppWebhookController<TDbContext>> logger) : ControllerBase
     where TDbContext : DbContext
 {
     [HttpGet]
-    public IActionResult Verify(
+    public async Task<IActionResult> Verify(
         [FromQuery(Name = "hub.mode")] string? mode,
         [FromQuery(Name = "hub.verify_token")] string? token,
         [FromQuery(Name = "hub.challenge")] string? challenge)
     {
-        var expected = configuration["WhatsApp:WebhookVerifyToken"];
+        var expected = (await configuration.Oku(HttpContext.RequestAborted)).WhatsAppVerify;
         if (string.IsNullOrWhiteSpace(expected) || mode != "subscribe" || token != expected || challenge is null)
             return Forbid();
         return Content(challenge, "text/plain");
@@ -33,7 +33,7 @@ public class WhatsAppWebhookController<TDbContext>(
     {
         using var reader = new StreamReader(Request.Body, Encoding.UTF8);
         var rawBody = await reader.ReadToEndAsync(ct);
-        var secret = configuration["WhatsApp:AppSecret"];
+        var secret = (await configuration.Oku(ct)).WaImza;
         var signature = Request.Headers["X-Hub-Signature-256"].ToString();
         if (!ValidSignature(rawBody, signature, secret)) return Unauthorized();
         try

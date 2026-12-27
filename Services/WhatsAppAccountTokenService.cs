@@ -7,12 +7,12 @@ public sealed class WhatsAppAccountTokenService
 {
     private readonly AppDbContext _db;
     private readonly WhatsAppTokenProtector _protector;
-    private readonly IConfiguration _configuration;
+    private readonly MetaPanel _configuration;
 
     public WhatsAppAccountTokenService(
         AppDbContext db,
         WhatsAppTokenProtector protector,
-        IConfiguration configuration)
+        MetaPanel configuration)
     {
         _db = db;
         _protector = protector;
@@ -54,20 +54,9 @@ public sealed class WhatsAppAccountTokenService
                 account.AccessTokenEncrypted);
         }
 
-        // Gecici geriye donuk uyumluluk:
-        // yalnizca belirlenmis eski test numarasi.
-        var legacyPhoneNumberId =
-            _configuration["WhatsApp:LegacyPhoneNumberId"];
-
-        if (!string.IsNullOrWhiteSpace(legacyPhoneNumberId) &&
-            phoneNumberId == legacyPhoneNumberId)
-        {
-            var legacyToken =
-                _configuration["WhatsApp:AccessToken"];
-
-            if (!string.IsNullOrWhiteSpace(legacyToken))
-                return legacyToken;
-        }
+        // Sadece etkin ve numarası birebir eşleşen, OAuth tokenı olmayan hesap.
+        var profil = await _configuration.Oku(ct);
+        if (profil.Manuel(phoneNumberId)) return profil.ManuelToken;
 
         throw new InvalidOperationException(
             "WhatsApp account must be connected via OAuth.");

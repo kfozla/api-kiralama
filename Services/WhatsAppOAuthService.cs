@@ -16,50 +16,10 @@ public sealed record WhatsAppPhoneInfo(
 public sealed class WhatsAppOAuthService
 {
     private readonly HttpClient _http;
-    private readonly IConfiguration _config;
+    public WhatsAppOAuthService(HttpClient http) => _http = http;
 
-    public WhatsAppOAuthService(
-        HttpClient http,
-        IConfiguration config)
-    {
-        _http = http;
-        _config = config;
-    }
-
-    private string Required(string key)
-    {
-        var value = _config[$"WhatsAppOAuth:{key}"];
-
-        if (string.IsNullOrWhiteSpace(value))
-            throw new InvalidOperationException(
-                $"WhatsAppOAuth:{key} is missing.");
-
-        return value;
-    }
-
-    private string ApiBase
-    {
-        get
-        {
-            var version = Required("GraphVersion");
-
-            if (!Regex.IsMatch(
-                version, @"^v\d+\.\d+$"))
-            {
-                throw new InvalidOperationException(
-                    "Invalid Graph API version.");
-            }
-
-            return $"https://graph.facebook.com/{version}";
-        }
-    }
-
-    public string GetAppId() => Required("AppId");
-
-    public string GetConfigId() => Required("ConfigId");
-
-    // Meta authorization code -> Business Integration Token
     public async Task<WhatsAppOAuthToken> ExchangeCodeAsync(
+        MetaGiris giris,
         string code,
         CancellationToken ct = default)
     {
@@ -68,11 +28,11 @@ public sealed class WhatsAppOAuthService
                 "Authorization code is required.");
 
         var url = QueryHelpers.AddQueryString(
-            $"{ApiBase}/oauth/access_token",
+            $"{giris.ApiBase}/oauth/access_token",
             new Dictionary<string, string?>
             {
-                ["client_id"] = Required("AppId"),
-                ["client_secret"] = Required("AppSecret"),
+                ["client_id"] = giris.AppId,
+                ["client_secret"] = giris.Secret,
                 ["code"] = code
             });
 
@@ -100,6 +60,7 @@ public sealed class WhatsAppOAuthService
     // Verilen WABA'ya ait numaralari Graph API'den cek.
     public async Task<List<WhatsAppPhoneInfo>>
         GetPhoneNumbersAsync(
+        MetaGiris giris,
             string wabaId,
             string accessToken,
             CancellationToken ct = default)
@@ -113,7 +74,7 @@ public sealed class WhatsAppOAuthService
         var result = new List<WhatsAppPhoneInfo>();
 
         string? nextUrl = QueryHelpers.AddQueryString(
-            $"{ApiBase}/{wabaId}/phone_numbers",
+            $"{giris.ApiBase}/{wabaId}/phone_numbers",
             new Dictionary<string, string?>
             {
                 ["fields"] = "id,display_phone_number",
@@ -194,6 +155,7 @@ public sealed class WhatsAppOAuthService
 
     // Uygulamayi WABA webhook'larina abone et.
     public async Task SubscribeAppAsync(
+        MetaGiris giris,
         string wabaId,
         string accessToken,
         CancellationToken ct = default)
@@ -206,7 +168,7 @@ public sealed class WhatsAppOAuthService
 
         using var request = new HttpRequestMessage(
             HttpMethod.Post,
-            $"{ApiBase}/{wabaId}/subscribed_apps");
+            $"{giris.ApiBase}/{wabaId}/subscribed_apps");
 
         request.Headers.Authorization =
             new AuthenticationHeaderValue(

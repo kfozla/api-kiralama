@@ -14,17 +14,19 @@ namespace api_kiralama.Controllers;
 public sealed class WhatsAppAccountsController : ControllerBase
 {
     private readonly AppDbContext _db;
+    private readonly MetaPanel _panel;
     private readonly WhatsAppAccountHealthService _health;
     private readonly WhatsAppPhoneRegistrationService _registration;
 
     public WhatsAppAccountsController(
         AppDbContext db,
         WhatsAppAccountHealthService health,
-        WhatsAppPhoneRegistrationService registration)
+        WhatsAppPhoneRegistrationService registration, MetaPanel panel)
     {
         _db = db;
         _health = health;
         _registration = registration;
+        _panel = panel;
     }
     // GET /api/whatsapp/accounts/1/health
     [HttpGet("{id:long}/health")]
@@ -82,7 +84,7 @@ public sealed class WhatsAppAccountsController : ControllerBase
         {
             await _registration.RegisterAsync(
                 account.PhoneNumberId,
-                request.Pin,
+                request.Pin!,
                 ct);
 
             return Ok(new
@@ -105,6 +107,8 @@ public sealed class WhatsAppAccountsController : ControllerBase
     public async Task<IActionResult> GetAccounts(
         CancellationToken ct)
     {
+        var profil = await _panel.Oku(ct);
+        var manuelId = profil.Manuel(profil.PhoneNumberId) ? profil.PhoneNumberId : null;
         var accounts = await _db.WhatsAppAccounts
             .AsNoTracking()
             .OrderByDescending(x => x.Id)
@@ -115,10 +119,11 @@ public sealed class WhatsAppAccountsController : ControllerBase
                 x.WabaId,
                 x.DisplayPhoneNumber,
                 x.IsActive,
-                IsConnected =
-                    x.IsActive &&
-                    x.AccessTokenEncrypted != null &&
-                    x.AccessTokenEncrypted != "",
+                IsConnected = x.IsActive && (x.AccessTokenEncrypted != null && x.AccessTokenEncrypted != ""
+                    ? x.TokenExpiresAt == null || x.TokenExpiresAt > DateTime.UtcNow
+                    : x.PhoneNumberId == manuelId),
+                IsManual = x.IsActive && x.PhoneNumberId == manuelId &&
+                    (x.AccessTokenEncrypted == null || x.AccessTokenEncrypted == ""),
                 x.TokenUpdatedAt,
                 x.TokenExpiresAt
             })
@@ -143,6 +148,10 @@ public sealed class WhatsAppAccountsController : ControllerBase
                 error = "WhatsApp account not found."
             });
         }
+
+        if (string.IsNullOrEmpty(account.AccessTokenEncrypted) &&
+            (await _panel.Oku(ct)).Manuel(account.PhoneNumberId))
+            return Conflict(new { error = "Manuel bağlantıyı Meta ayarlarından kaldırın." });
 
         // Konusma ve mesajlari silmiyoruz.
         account.IsActive = false;

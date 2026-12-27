@@ -18,13 +18,13 @@ public sealed class WhatsAppConversationsController : ControllerBase
     private readonly AppDbContext _db;
     private readonly WhatsAppMessagingService _messaging;
     private readonly ILogger<WhatsAppConversationsController> _logger;
-    private readonly IConfiguration _configuration;
+    private readonly MetaPanel _configuration;
 
     public WhatsAppConversationsController(
         AppDbContext db,
         WhatsAppMessagingService messaging,
         ILogger<WhatsAppConversationsController> logger,
-        IConfiguration configuration)
+        MetaPanel configuration)
     {
         _db = db;
         _messaging = messaging;
@@ -212,8 +212,7 @@ public sealed class WhatsAppConversationsController : ControllerBase
                 account.AccessTokenEncrypted);
 
         var isLegacyAccount =
-            account.PhoneNumberId ==
-            _configuration["WhatsApp:LegacyPhoneNumberId"];
+            (await _configuration.Oku(ct)).Manuel(account.PhoneNumberId);
 
         if (!hasOAuthToken && !isLegacyAccount)
         {

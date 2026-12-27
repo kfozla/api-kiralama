@@ -12,21 +12,24 @@ namespace api_kiralama.Controllers;
 
 [ApiController]
 [Authorize]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 [Route("api/whatsapp/oauth")]
 public sealed class WhatsAppOAuthController : ControllerBase
 {
     private readonly AppDbContext _db;
+    private readonly MetaPanel _panel;
     private readonly WhatsAppOAuthService _oauth;
     private readonly WhatsAppTokenProtector _protector;
     private readonly ILogger<WhatsAppOAuthController> _logger;
 
     public WhatsAppOAuthController(
-        AppDbContext db,
+        AppDbContext db, MetaPanel panel,
         WhatsAppOAuthService oauth,
         WhatsAppTokenProtector protector,
         ILogger<WhatsAppOAuthController> logger)
     {
         _db = db;
+        _panel = panel;
         _oauth = oauth;
         _protector = protector;
         _logger = logger;
@@ -52,13 +55,16 @@ public sealed class WhatsAppOAuthController : ControllerBase
     public async Task<IActionResult> Start(
         CancellationToken ct)
     {
+        var profil = await _panel.Oku(ct);
+        var giris = profil.Giris(true);
+        if (!giris.Hazir) return Ok(new { enabled = false });
         var state = Convert.ToHexString(
             RandomNumberGenerator.GetBytes(32));
 
         _db.WhatsAppOAuthStates.Add(
             new WhatsAppOAuthState
             {
-                StateHash = HashState(state),
+                StateHash = HashState($"{profil.Surum}:{state}"),
                 ExpiresAt = DateTime.UtcNow.AddMinutes(10)
             });
 
@@ -67,8 +73,8 @@ public sealed class WhatsAppOAuthController : ControllerBase
         return Ok(new
         {
             state,
-            appId = _oauth.GetAppId(),
-            configId = _oauth.GetConfigId()
+            enabled = true, appId = giris.AppId,
+            configId = giris.ConfigId, graphVersion = giris.Version
         });
     }
 
@@ -99,10 +105,15 @@ public sealed class WhatsAppOAuthController : ControllerBase
             });
         }
 
+        var profil = await _panel.Oku(ct);
+        var giris = profil.Giris(true);
+        if (!giris.Hazir) return Conflict(new { error = "WhatsApp OAuth girişi kapalı." });
+        var hash = HashState($"{profil.Surum}:{request.State}");
+
         // Tek kullanimlik state dogrulamasi
         var affected = await _db.WhatsAppOAuthStates
             .Where(x =>
-                x.StateHash == HashState(request.State) &&
+                x.StateHash == hash &&
                 x.ConsumedAt == null &&
                 x.ExpiresAt > DateTime.UtcNow)
             .ExecuteUpdateAsync(
@@ -123,11 +134,11 @@ public sealed class WhatsAppOAuthController : ControllerBase
         {
             // 1. Code -> SUAT
             var token = await _oauth.ExchangeCodeAsync(
-                request.Code, ct);
+                giris, request.Code, ct);
 
             // 2. Token ile WABA'nin telefonlarini getir
             var phones = await _oauth.GetPhoneNumbersAsync(
-                request.WabaId,
+                giris, request.WabaId,
                 token.AccessToken,
                 ct);
 
@@ -147,7 +158,7 @@ public sealed class WhatsAppOAuthController : ControllerBase
 
             // 4. WABA webhook aboneligi
             await _oauth.SubscribeAppAsync(
-                request.WabaId,
+                giris, request.WabaId,
                 token.AccessToken,
                 ct);
 
@@ -200,8 +211,7 @@ public sealed class WhatsAppOAuthController : ControllerBase
         catch (HttpRequestException ex)
         {
             _logger.LogWarning(
-                ex,
-                "WhatsApp Embedded Signup Graph API failed.");
+                "WhatsApp Embedded Signup Graph API failed. {Status}", ex.StatusCode);
 
             return StatusCode(502, new
             {
@@ -212,8 +222,7 @@ public sealed class WhatsAppOAuthController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogError(
-                ex,
-                "WhatsApp Embedded Signup failed.");
+                "WhatsApp Embedded Signup failed. {ErrorType}", ex.GetType().Name);
 
             return StatusCode(500, new
             {

@@ -148,6 +148,11 @@ public class Program
         builder.Services.AddScoped<MuhasebeRepository>();
         builder.Services.AddScoped<MuhasebeService>();
         
+        builder.Services.AddScoped<MetaPanel>();
+        builder.Services.AddHttpClient("MetaKontrol", c => c.Timeout = TimeSpan.FromSeconds(12))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .RemoveAllLoggers();
+
         builder.Services.AddScoped<WhatsAppWebhookProcessor<AppDbContext>>();
         
         builder.Services.AddHttpClient<WhatsAppMessagingService>(client =>
@@ -159,7 +164,7 @@ public class Program
             client =>
             {
                 client.Timeout = TimeSpan.FromSeconds(30);
-            });
+            }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false }).RemoveAllLoggers();
         builder.Services.AddScoped<WhatsAppAccountTokenService>();
         builder.Services.AddHttpClient<WhatsAppAccountHealthService>();
         builder.Services.AddHttpClient<WhatsAppPhoneRegistrationService>();
@@ -186,7 +191,7 @@ public class Program
             client =>
             {
                 client.Timeout = TimeSpan.FromSeconds(30);
-            });
+            }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false }).RemoveAllLoggers();
         
         builder.Services.AddScoped<GiderService>();
         builder.Services.AddScoped<SabitGiderService>();

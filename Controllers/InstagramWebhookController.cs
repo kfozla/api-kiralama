@@ -13,12 +13,12 @@ namespace api_kiralama.Controllers;
 [Route("api/instagram/webhook")]
 public sealed class InstagramWebhookController : ControllerBase
 {
-    private readonly IConfiguration _config;
+    private readonly MetaPanel _config;
     private readonly ILogger<InstagramWebhookController> _logger;
     private readonly InstagramWebhookProcessor _processor;
 
     public InstagramWebhookController(
-        IConfiguration config,
+        MetaPanel config,
         ILogger<InstagramWebhookController> logger,
         InstagramWebhookProcessor processor)
     {
@@ -30,13 +30,13 @@ public sealed class InstagramWebhookController : ControllerBase
     // GET /api/instagram/webhook
     // Meta webhook doğrulaması
     [HttpGet]
-    public IActionResult Verify()
+    public async Task<IActionResult> Verify()
     {
         var mode = Request.Query["hub.mode"].ToString();
         var token = Request.Query["hub.verify_token"].ToString();
         var challenge = Request.Query["hub.challenge"].ToString();
 
-        var expectedToken = _config["Instagram:WebhookVerifyToken"];
+        var expectedToken = (await _config.Oku(HttpContext.RequestAborted)).InstagramVerify;
 
         if (string.IsNullOrWhiteSpace(expectedToken))
         {
@@ -70,7 +70,7 @@ public sealed class InstagramWebhookController : ControllerBase
     [HttpPost]
     public async Task<IActionResult> Receive(CancellationToken ct)
     {
-        var appSecret = _config["Instagram:AppSecret"];
+        var appSecret = (await _config.Oku(ct)).IgImza;
 
         if (string.IsNullOrWhiteSpace(appSecret))
         {

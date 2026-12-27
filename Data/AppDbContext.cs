@@ -35,6 +35,7 @@ public class AppDbContext:DbContext
     public DbSet<EmlakPaylasimItem> EmlakPaylasimItems =>
         Set<EmlakPaylasimItem>();
     
+    public DbSet<MetaAyar> MetaAyarlari => Set<MetaAyar>();
     public DbSet<WhatsAppAccount> WhatsAppAccounts => Set<WhatsAppAccount>();
     public DbSet<WhatsAppConversation> WhatsAppConversations => Set<WhatsAppConversation>();
     public DbSet<WhatsAppMessage> WhatsAppMessages => Set<WhatsAppMessage>();

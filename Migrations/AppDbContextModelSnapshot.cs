@@ -1155,6 +1155,30 @@ namespace api_kiralama.Migrations
                     b.ToTable("IsletmeAyarlari");
                 });
 
+            modelBuilder.Entity("api_kiralama.Models.MetaAyar", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("DegisimUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<long>("Degistiren")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ProfilSifreli")
+                        .IsRequired()
+                        .HasColumnType("longtext");
+
+                    b.Property<int>("Surum")
+                        .IsConcurrencyToken()
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("MetaAyarlari");
+                });
+
             modelBuilder.Entity("api_kiralama.Models.NetgsmAyar", b =>
                 {
                     b.Property<int>("Id")

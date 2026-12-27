@@ -14,32 +14,15 @@ public record MetaInstagramAccount(
 public class InstagramOAuthService
 {
     private readonly HttpClient _http;
-    private readonly IConfiguration _config;
+    public InstagramOAuthService(HttpClient http) => _http = http;
 
-    public InstagramOAuthService(
-        HttpClient http,
-        IConfiguration config)
-    {
-        _http = http;
-        _config = config;
-    }
-
-    private string Required(string key) =>
-        _config[$"MetaOAuth:{key}"]
-        ?? throw new InvalidOperationException(
-            $"MetaOAuth:{key} eksik.");
-
-    private string ApiBase =>
-        "https://graph.facebook.com/" +
-        Required("GraphVersion");
-
-    public string GetAuthorizationUrl(string state)
+    public string GetAuthorizationUrl(MetaGiris giris, string state)
     {
         var parameters = new Dictionary<string, string?>
         {
-            ["client_id"] = Required("AppId"),
-            ["config_id"] = Required("ConfigId"),
-            ["redirect_uri"] = Required("RedirectUri"),
+            ["client_id"] = giris.AppId,
+            ["config_id"] = giris.ConfigId,
+            ["redirect_uri"] = giris.RedirectUri,
             ["response_type"] = "code",
             ["override_default_response_type"] = "true",
             ["state"] = state
@@ -51,16 +34,17 @@ public class InstagramOAuthService
     }
 
     public async Task<MetaTokenResult> ExchangeCodeAsync(
+        MetaGiris giris,
         string code,
         CancellationToken ct = default)
     {
         var url = QueryHelpers.AddQueryString(
-            $"{ApiBase}/oauth/access_token",
+            $"{giris.ApiBase}/oauth/access_token",
             new Dictionary<string, string?>
             {
-                ["client_id"] = Required("AppId"),
-                ["client_secret"] = Required("AppSecret"),
-                ["redirect_uri"] = Required("RedirectUri"),
+                ["client_id"] = giris.AppId,
+                ["client_secret"] = giris.Secret,
+                ["redirect_uri"] = giris.RedirectUri,
                 ["code"] = code
             });
 
@@ -89,13 +73,14 @@ public class InstagramOAuthService
 
     public async Task<List<MetaInstagramAccount>>
         GetInstagramAccountsAsync(
+        MetaGiris giris,
             string token,
             CancellationToken ct = default)
     {
         var accounts = new List<MetaInstagramAccount>();
 
         string? next = QueryHelpers.AddQueryString(
-            $"{ApiBase}/me/assigned_instagram_accounts",
+            $"{giris.ApiBase}/me/assigned_instagram_accounts",
             new Dictionary<string, string?>
             {
                 ["fields"] = "id,username",

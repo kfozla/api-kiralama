@@ -8,12 +8,12 @@ namespace api_kiralama.Services;
 public sealed class WhatsAppPhoneRegistrationService
 {
     private readonly HttpClient _http;
-    private readonly IConfiguration _config;
+    private readonly MetaPanel _config;
     private readonly WhatsAppAccountTokenService _tokens;
 
     public WhatsAppPhoneRegistrationService(
         HttpClient http,
-        IConfiguration config,
+        MetaPanel config,
         WhatsAppAccountTokenService tokens)
     {
         _http = http;
@@ -40,7 +40,7 @@ public sealed class WhatsAppPhoneRegistrationService
         }
 
         var version =
-            _config["WhatsApp:GraphVersion"] ?? "v27.0";
+            (await _config.Oku(ct)).WaSurum;
 
         if (!Regex.IsMatch(version, @"^v\d+\.\d+$"))
         {

@@ -10,13 +10,13 @@ namespace api_kiralama.Services;
 public sealed class InstagramMessagingService
 {
     private readonly HttpClient _http;
-    private readonly IConfiguration _configuration;
+    private readonly MetaPanel _configuration;
     private readonly InstagramAccountTokenService _tokenService;
     private readonly ILogger<InstagramMessagingService> _logger;
 
     public InstagramMessagingService(
         HttpClient http,
-        IConfiguration configuration,
+        MetaPanel configuration,
         InstagramAccountTokenService tokenService,
         ILogger<InstagramMessagingService> logger)
     {
@@ -50,7 +50,7 @@ public sealed class InstagramMessagingService
                 "Instagram message exceeds 1000 UTF-8 bytes.");
 
         var version =
-            _configuration["Instagram:GraphVersion"] ?? "v27.0";
+            (await _configuration.Oku(ct)).IgSurum;
 
         if (!Regex.IsMatch(version, @"^v\d+\.\d+$"))
             throw new InvalidOperationException(
