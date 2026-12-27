@@ -2,6 +2,7 @@ namespace api_kiralama.Dtos;
 
 public class KisaKonaklamaBoslukResponse
 {
+    public AramaFiyat? Fiyat { get; set; }
     public DateOnly Giris { get; set; }
 
     public DateOnly Cikis { get; set; }

@@ -1,3 +1,4 @@
+using api_kiralama.Services;
 using api_kiralama.Data;
 using api_kiralama.Dtos;
 using api_kiralama.Models;
@@ -314,53 +315,19 @@ public class EmlakRepository
     
     
 
-    // Tarih aralıklarının tamamında fiyat bulunmalı.
-    // Aralıklar [başlangıç, bitiş) olarak kabul edilir.
-    private static bool HasFullPriceCoverage(
-        DateOnly giris,
-        DateOnly cikis,
-        IEnumerable<(DateOnly Start, DateOnly End)> ranges)
+    private async Task<Dictionary<int, AramaFiyatTakvimi>> LoadPricesAsync(
+        List<int> ids, DateOnly from, DateOnly to)
     {
-        if (cikis <= giris) return false;
-
-        var coveredUntil = giris;
-        foreach (var range in ranges
-                     .Where(p => p.End > p.Start)
-                     .OrderBy(p => p.Start)
-                     .ThenBy(p => p.End))
-        {
-            if (range.End <= coveredUntil) continue;
-            if (range.Start > coveredUntil) return false;
-            if (range.End > coveredUntil) coveredUntil = range.End;
-            if (coveredUntil >= cikis) return true;
-        }
-        return false;
-    }
-
-    // Geçerli fiyat aralıklarını, tek sorguyla emlak başına toplar.
-    // NOT: EmlakFiyat modelindeki gerçek property adlarını doğrula.
-    private async Task<Dictionary<int, List<(DateOnly Start, DateOnly End)>>> 
-        LoadPricesAsync(List<int> emlakIds, DateOnly from, DateOnly to)
-    {
-        if (emlakIds.Count == 0) return new();
-
-        var rows = await _context.EmlakFiyatlari
-            .AsNoTracking()
-            .Where(f => emlakIds.Contains(f.EmlakId) &&
-                        f.BaslangicTarihi < to &&
-                        f.BitisTarihi > from)
-            .Select(f => new
-            {
-                f.EmlakId,
-                Start = f.BaslangicTarihi,
-                End = f.BitisTarihi
-            })
+        if (ids.Count == 0) return new();
+        var rates = await _context.EmlakFiyatlari.AsNoTracking()
+            .Where(f => ids.Contains(f.EmlakId) && f.BaslangicTarihi < to && f.BitisTarihi > from)
             .ToListAsync();
-
-        return rows.GroupBy(x => x.EmlakId)
-            .ToDictionary(
-                g => g.Key,
-                g => g.Select(x => (x.Start, x.End)).ToList());
+        var discounts = await _context.EmlakIndirimleri.AsNoTracking()
+            .Where(d => ids.Contains(d.EmlakId) && d.BaslangicTarihi < to && d.BitisTarihi > from)
+            .ToListAsync();
+        var lookup = discounts.ToLookup(d => d.EmlakId);
+        return rates.GroupBy(r => r.EmlakId)
+            .ToDictionary(g => g.Key, g => new AramaFiyatTakvimi(g, lookup[g.Key]));
     }
 
     private async Task<List<EmlakListResponse>> ToAdvancedListResponsesAsync(
@@ -454,6 +421,7 @@ public class EmlakRepository
             return await SearchShortStayGapsAsync(query, request);
         }
 
+        var quotes = new Dictionary<int, AramaFiyat>();
         // Normal gelişmiş arama: müsaitlik + minimum konaklama + tam fiyat kapsamı.
         if (request.Giris.HasValue != request.Cikis.HasValue)
             throw new ArgumentException("Giriş ve çıkış tarihleri birlikte girilmelidir.");
@@ -477,13 +445,29 @@ public class EmlakRepository
                 b.EmlakId == e.Id &&
                 b.BaslangicTarihi < cikis && b.BitisTarihi > giris));
 
-            // Fiyat filtresi pagination'dan önce yapılmalı.
-            var candidateIds = await query.Select(e => e.Id).ToListAsync();
-            var priceMap = await LoadPricesAsync(candidateIds, giris, cikis);
-            var validIds = priceMap
-                .Where(p => HasFullPriceCoverage(giris, cikis, p.Value))
-                .Select(p => p.Key).ToList();
-
+            // Sayfa sayısı ve içerik aynı fiyat filtresini kullanır.
+            var candidates = await query.Select(e => new
+            {
+                e.Id, e.TemizlikUcreti, e.MinimumKonaklamaTemizlik
+            }).ToListAsync();
+            var priceMap = await LoadPricesAsync(candidates.Select(e => e.Id).ToList(), giris, cikis);
+            foreach (var c in candidates)
+            {
+                if (!priceMap.TryGetValue(c.Id, out var rates)) continue;
+                var terms = new Emlak
+                {
+                    TemizlikUcreti = c.TemizlikUcreti,
+                    MinimumKonaklamaTemizlik = c.MinimumKonaklamaTemizlik
+                };
+                var quote = rates.Quote(terms, giris, cikis, request);
+                if (quote != null) quotes.Add(c.Id, quote);
+            }
+            var validIds = quotes.Keys.ToList();
+            if (validIds.Count == 0)
+                return new PagedResponse<EmlakListResponse>
+                {
+                    Page = Math.Max(1, request.Page), PageSize = Math.Clamp(request.PageSize, 1, 100)
+                };
             query = query.Where(e => validIds.Contains(e.Id));
         }
 
@@ -514,9 +498,11 @@ public class EmlakRepository
             .Select(e => (Emlak: e, Bosluklar: new List<KisaKonaklamaBoslukResponse>()))
             .ToList();
 
+        var items = await ToAdvancedListResponsesAsync(rows);
+        foreach (var item in items) item.Fiyat = quotes.GetValueOrDefault(item.Id);
         return new PagedResponse<EmlakListResponse>
         {
-            Items = await ToAdvancedListResponsesAsync(rows),
+            Items = items,
             TotalCount = totalCount,
             Page = page,
             PageSize = pageSize
@@ -745,17 +731,12 @@ private async Task<PagedResponse<EmlakListResponse>>
                 continue;
             }
 
-            // Her gecenin fiyatı tanımlanmış olmalı
-            if (!HasFullPriceCoverage(
-                    gapStart,
-                    gapEnd,
-                    priceRanges))
-            {
-                continue;
-            }
+            var quote = priceRanges.Quote(emlak, gapStart, gapEnd, request);
+            if (quote == null) continue;
 
             gaps.Add(new KisaKonaklamaBoslukResponse
             {
+                Fiyat = quote,
                 Giris = gapStart,
                 Cikis = gapEnd,
                 GeceSayisi = nights,

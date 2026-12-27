@@ -28,7 +28,12 @@ public sealed class PortfoyExcelService
         "Otopark Sayısı", "Belge No"
     };
 
-    public PortfoyExcelService(AppDbContext db) => _db = db;
+    private readonly EmlakFotografS3Service _photos;
+    public PortfoyExcelService(AppDbContext db, EmlakFotografS3Service photos)
+    {
+        _db = db;
+        _photos = photos;
+    }
 
     public async Task<PortfoyVillaPage> ListAsync(string? ara, int sayfa, int sayfaBoyutu,
         CancellationToken ct = default)
@@ -45,10 +50,17 @@ public sealed class PortfoyExcelService
         var list = await q.OrderBy(x => x.Id)
             .Skip((sayfa - 1) * sayfaBoyutu).Take(sayfaBoyutu).ToListAsync(ct);
         var bolgeler = await LoadRegionsAsync(ct);
+        var ids = list.Select(e => e.Id).ToArray();
+        var covers = await _db.EmlakFotograflari.AsNoTracking()
+            .Where(f => ids.Contains(f.EmlakId) && f.KapakMi)
+            .Select(f => new { f.EmlakId, f.DosyaYolu })
+            .ToDictionaryAsync(f => f.EmlakId, f => f.DosyaYolu, ct);
         return new(sayfa, sayfaBoyutu, total,
             list.Select(x => new PortfoyVillaRow(x.Id, x.EmlakAdı,
                 x.EmlakTipi.ToString(), bolgeler.Paths.GetValueOrDefault(x.BolgeId, "Bilinmiyor"),
-                x.Kapasite, x.YatakOdasıSayısı, x.BanyoSayısı, x.Yayinda)).ToList());
+                x.Kapasite, x.YatakOdasıSayısı, x.BanyoSayısı, x.Yayinda,
+                _photos.GetThumbUrl(covers.GetValueOrDefault(x.Id)),
+                _photos.GetPhotoUrl(covers.GetValueOrDefault(x.Id)))).ToList());
     }
 
     public async Task<PortfoyHealth> HealthAsync(CancellationToken ct = default)

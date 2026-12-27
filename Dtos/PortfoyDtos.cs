@@ -8,7 +8,8 @@ public sealed class PortfoyExportRequest
 }
 
 public sealed record PortfoyVillaRow(int Id, string Ad, string Tip, string Bolge,
-    int Kapasite, int YatakOdasi, int Banyo, bool Yayinda);
+    int Kapasite, int YatakOdasi, int Banyo, bool Yayinda,
+    string? KapakFotografUrl = null, string? KapakOnizlemeUrl = null);
 
 public sealed record PortfoyVillaPage(int Sayfa, int SayfaBoyutu, int Toplam,
     IReadOnlyList<PortfoyVillaRow> Kayitlar);

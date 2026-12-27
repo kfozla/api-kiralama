@@ -2,8 +2,15 @@ using api_kiralama.Models;
 
 namespace api_kiralama.Dtos;
 
+public sealed record AramaFiyat(int GeceSayisi, decimal MinGecelik, decimal MaxGecelik,
+    decimal Konaklama, decimal Temizlik)
+{
+    public decimal Toplam => Konaklama + Temizlik;
+}
+
 public class EmlakListResponse
 {
+    public AramaFiyat? Fiyat { get; set; }
     public int Id { get; set; }
 
     public string EmlakAdı { get; set; } = "";

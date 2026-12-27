@@ -226,6 +226,16 @@ public class EmlakController : ControllerBase
             }
         }
 
+        if (request.FiyatTuru is not ("gecelik" or "toplam"))
+            return BadRequest(new { message = "Fiyat türü gecelik veya toplam olmalıdır." });
+        if (request.MaxFiyat is decimal limit)
+        {
+            if (limit <= 0 || decimal.Round(limit, 2) != limit)
+                return BadRequest(new { message = "En yüksek fiyat pozitif ve en fazla iki ondalık basamaklı olmalıdır." });
+            if (!request.Giris.HasValue || !request.Cikis.HasValue)
+                return BadRequest(new { message = "Fiyat filtresi için giriş ve çıkış tarihlerini seçin." });
+        }
+
         var emlaklar = await _service.AdvancedSearchAsync(request);
 
         return Ok(emlaklar);
