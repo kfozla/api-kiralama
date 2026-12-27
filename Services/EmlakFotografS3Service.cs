@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Caching.Memory;
 
 using Amazon.S3;
 using Amazon.S3.Model;
@@ -38,10 +39,19 @@ public class EmlakFotografS3Service
                 "AWS:S3:BucketName tanımlanmamış.");
     }
 
-    private static string GetObjectKey(int emlakId, string extension)
+    // Keep the existing DB column. Only v1 keys have siblings, legacy objects stay untouched.
+    private static readonly MemoryCache Links = new(new MemoryCacheOptions { SizeLimit = 4096 });
+    private static string? Variant(string? key, string file)
     {
-        return $"emlaklar/{emlakId}/{Guid.NewGuid():N}{extension}";
+        if (key == null || !key.EndsWith("/large.webp", StringComparison.Ordinal))
+            return key;
+        var parts = key.Split('/');
+        return parts.Length == 5 && parts[0] == "emlaklar" && parts[2] == "v1"
+            ? key[..^"large.webp".Length] + file : key;
     }
+
+    public string? GetThumbUrl(string? key) => GetPhotoUrl(Variant(key, "thumb.webp"));
+    public string? GetMediumUrl(string? key) => GetPhotoUrl(Variant(key, "medium.webp"));
 
     public string? GetPhotoUrl(string? objectKey)
     {
@@ -53,13 +63,21 @@ public class EmlakFotografS3Service
                 StringComparison.Ordinal))
             return null;
 
-        return _s3.GetPreSignedURL(new GetPreSignedUrlRequest
+        var cacheKey = (_bucketName, objectKey);
+        if (Links.TryGetValue(cacheKey, out string? cached)) return cached;
+        var url = _s3.GetPreSignedURL(new GetPreSignedUrlRequest
         {
             BucketName = _bucketName,
             Key = objectKey,
             Verb = HttpVerb.GET,
             Expires = DateTime.UtcNow.AddMinutes(15)
         });
+        Links.Set(cacheKey, url, new MemoryCacheEntryOptions
+        {
+            Size = 1,
+            AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(5)
+        });
+        return url;
     }
 
     private EmlakFotografResponse ToResponse(EmlakFotograf fotograf)
@@ -68,7 +86,8 @@ public class EmlakFotografS3Service
         {
             Id = fotograf.Id,
             EmlakId = fotograf.EmlakId,
-            DosyaYolu = GetPhotoUrl(fotograf.DosyaYolu),
+            DosyaYolu = GetPhotoUrl(fotograf.DosyaYolu) ?? "",
+            OrtaUrl = GetMediumUrl(fotograf.DosyaYolu),
             Sira = fotograf.Sira,
             KapakMi = fotograf.KapakMi,
             CreatedAt = fotograf.CreatedAt
@@ -126,16 +145,35 @@ public class EmlakFotografS3Service
             "Yalnızca PNG, JPEG ve WebP fotoğrafları yüklenebilir.");
     }
 
-    private static string GetContentType(string extension)
+    private async Task PutWebpAsync(string key, byte[] bytes)
     {
-        return extension switch
+        using var stream = new MemoryStream(bytes, writable: false);
+        var request = new PutObjectRequest
         {
-            ".jpg" => "image/jpeg",
-            ".png" => "image/png",
-            ".webp" => "image/webp",
-            _ => throw new ArgumentException(
-                "Desteklenmeyen fotoğraf formatı.")
+            BucketName = _bucketName,
+            Key = key,
+            InputStream = stream,
+            ContentType = "image/webp",
+            AutoCloseStream = false
         };
+        request.Headers.CacheControl = "private, max-age=300";
+        await _s3.PutObjectAsync(request);
+    }
+
+    private async Task RemoveObjectsAsync(IEnumerable<string> keys)
+    {
+        foreach (var key in keys.Distinct(StringComparer.Ordinal))
+        {
+            Links.Remove((_bucketName, key));
+            try
+            {
+                await _s3.DeleteObjectAsync(_bucketName, key);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "S3 fotoğrafı silinemedi: {ObjectKey}", key);
+            }
+        }
     }
 
     public async Task<List<EmlakFotografResponse>> GetAsync(int emlakId)
@@ -192,27 +230,28 @@ public class EmlakFotografS3Service
         {
             foreach (var (file, extension) in validated)
             {
-                var objectKey = aktarimHash == null
-                    ? GetObjectKey(emlakId, extension)
-                    : $"emlaklar/{emlakId}/drive-{aktarimHash.ToLowerInvariant()}{extension}";
-
-                if (aktarimHash != null && existing.Any(f => f.DosyaYolu == objectKey))
-                    continue;
-
-                await using var stream = file.OpenReadStream();
-
-                var uploadRequest = new PutObjectRequest
+                var prefix = $"emlaklar/{emlakId}/v1/";
+                if (aktarimHash != null)
                 {
-                    BucketName = _bucketName,
-                    Key = objectKey,
-                    InputStream = stream,
-                    ContentType = GetContentType(extension),
-                    AutoCloseStream = false
-                };
+                    var stem = "drive-" + aktarimHash.ToLowerInvariant();
+                    var legacy = $"emlaklar/{emlakId}/{stem}{extension}";
+                    prefix += stem + "-";
+                    if (existing.Any(f => f.DosyaYolu == legacy ||
+                        f.DosyaYolu.StartsWith(prefix, StringComparison.Ordinal)))
+                        continue;
+                }
 
-                await _s3.PutObjectAsync(uploadRequest);
-
-                uploadedKeys.Add(objectKey);
+                // A unique directory keeps a failed attempt from deleting another upload.
+                var folder = $"{prefix}{Guid.NewGuid():N}/";
+                var objectKey = folder + "large.webp";
+                var mediumKey = folder + "medium.webp";
+                var thumbKey = folder + "thumb.webp";
+                var webp = await EmlakFotografOptimizer.CreateAsync(file);
+                uploadedKeys.AddRange(new[] { objectKey, mediumKey, thumbKey });
+                await Task.WhenAll(
+                    PutWebpAsync(objectKey, webp.Large),
+                    PutWebpAsync(mediumKey, webp.Medium),
+                    PutWebpAsync(thumbKey, webp.Thumb));
 
                 newPhotos.Add(new EmlakFotograf
                 {
@@ -231,23 +270,7 @@ public class EmlakFotografS3Service
         {
             // S3 upload veya SQL kaydı başarısızsa
             // bu istekte yüklenen yeni dosyaları temizle.
-            foreach (var key in uploadedKeys)
-            {
-                try
-                {
-                    await _s3.DeleteObjectAsync(
-                        _bucketName,
-                        key);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(
-                        ex,
-                        "S3 cleanup başarısız. ObjectKey: {ObjectKey}",
-                        key);
-                }
-            }
-
+            await RemoveObjectsAsync(uploadedKeys);
             throw;
         }
 
@@ -313,21 +336,9 @@ public class EmlakFotografS3Service
             await transaction.CommitAsync();
         }
 
-        // SQL transaction S3 işlemlerini kapsamaz.
-        // Bu nedenle SQL commit sonrasında S3'ten silinir.
-        try
-        {
-            await _s3.DeleteObjectAsync(
-                _bucketName,
-                objectKey);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(
-                ex,
-                "SQL kaydı silindi ancak S3 dosyası silinemedi: {ObjectKey}",
-                objectKey);
-        }
+        // Old photos resolve to a single distinct key.
+        await RemoveObjectsAsync(new[] { objectKey, Variant(objectKey, "medium.webp")!,
+            Variant(objectKey, "thumb.webp")! });
     }
 
     public async Task SetCoverAsync(int emlakId, int fotografId)

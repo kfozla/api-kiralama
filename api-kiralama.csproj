@@ -9,6 +9,8 @@
 
     <ItemGroup>
         <PackageReference Include="AWSSDK.S3" Version="4.0.104.7" />
+        <PackageReference Include="SkiaSharp" Version="4.159.0" />
+        <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
         <PackageReference Include="BCrypt.Net-Next" Version="4.2.0" />
         <PackageReference Include="ClosedXML" Version="0.105.1" />
         <PackageReference Include="HtmlSanitizer" Version="9.2.1039" />

@@ -145,7 +145,7 @@ public class EmlakPaylasimService
         foreach (var emlak in emlaklar)
         {
             emlak.KapakFotografUrl =
-                _fotografService.GetPhotoUrl(
+                _fotografService.GetMediumUrl(
                     emlak.KapakFotografUrl
                 );
         }
