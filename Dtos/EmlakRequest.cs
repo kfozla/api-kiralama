@@ -5,6 +5,7 @@ namespace api_kiralama.Dtos;
 
 public class EmlakRequest
 {
+    public SeoForm? Seo { get; set; }
     [Range(1, int.MaxValue)]
     public int? EmlakSahibiId { get; set; }
 

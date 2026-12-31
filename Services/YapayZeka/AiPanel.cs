@@ -26,6 +26,7 @@ public sealed record AiTercih
 {
     [Required, StringLength(128)] public string Model { get; init; } = "";
     [StringLength(128)] public string? VillaModel { get; init; }
+    [StringLength(128)] public string? SeoModel { get; init; }
     [StringLength(128)] public string? SatisModel { get; init; }
     public bool Tarayici { get; init; }
     public bool Debug { get; init; }
@@ -69,6 +70,7 @@ public sealed class AiPanel(AppDbContext db, IConfiguration env, IDataProtection
     public string? OpenAiKey => Oku(open, row?.OpenAiSifre, "OpenAI");
     public string? DriveKey => Oku(drive, row?.DriveSifre, "Drive");
     public string VillaModel => Ayar.VillaModel ?? Ayar.Model;
+    public string SeoModel => Ayar.SeoModel ?? Ayar.Model;
     public string SatisModel => Ayar.SatisModel ?? Ayar.Model;
     public bool Yetkili(long id) => id > 0 && long.TryParse(env["YapayZeka:YoneticiId"], out var user) && user == id;
     private string? Oku(IDataProtector p, string? value, string section) => row == null

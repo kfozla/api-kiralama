@@ -10,8 +10,21 @@ public class EmlakService
     private readonly HtmlContentService _htmlContentService;
     private readonly EmlakFotografS3Service _fotografS3Service;
 
-    public EmlakService(EmlakRepository repository,HtmlContentService htmlContentService, EmlakFotografS3Service fotografS3Service)
+    private readonly Seo.SeoService _seo;
+
+    private static async Task SaveAsync(Func<Task> save)
     {
+        try { await save(); }
+        catch (Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException)
+        { throw new ArgumentException("Kayıt değişmiş. Sayfayı yenileyin."); }
+        catch (Microsoft.EntityFrameworkCore.DbUpdateException ex)
+            when (ex.InnerException is MySqlConnector.MySqlException { Number: 1062 })
+        { throw new ArgumentException("Adres veya kayıt zaten kullanılıyor. Yenileyip tekrar deneyin."); }
+    }
+
+    public EmlakService(Seo.SeoService seo, EmlakRepository repository,HtmlContentService htmlContentService, EmlakFotografS3Service fotografS3Service)
+    {
+        _seo = seo;
         _repository = repository;
         _htmlContentService = htmlContentService;
         _fotografS3Service = fotografS3Service;
@@ -21,6 +34,7 @@ public class EmlakService
     {
         return new EmlakResponse
         {
+            Seo = e.SeoKaydi,
             Id = e.Id,
             EmlakSahibiId = e.EmlakSahibiId,
             BolgeId = e.BolgeId,
@@ -154,7 +168,8 @@ public class EmlakService
             IsDeleted = false
         };
 
-        await _repository.AddAsync(emlak);
+        await _seo.Prepare(emlak, request.Seo);
+        await SaveAsync(() => _repository.AddAsync(emlak));
 
         return MapResponse(emlak);
     }
@@ -216,7 +231,8 @@ public class EmlakService
                 emlak.OneCıkanOzellikler.Add(ozellik);
         }
 
-        await _repository.UpdateAsync();
+        await _seo.Prepare(emlak, request.Seo);
+        await SaveAsync(() => _repository.UpdateAsync());
 
         return true;
     }

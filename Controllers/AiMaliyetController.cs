@@ -52,7 +52,7 @@ public sealed class AiMaliyetController(AppDbContext db,AiPanel panel,AiSayac sa
             x.Gun,x.Model,x.Kaynak,x.Durum,x.Adet,x.Giris,x.Onbellek,x.Cikis,
             tutar=AiTarife.Usd(x.Tutar),ayrilan=AiTarife.Usd(x.Ayrilan)
         }).ToList();
-        var models=new[]{panel.VillaModel,panel.SatisModel}.Where(AiTarife.GecerliModel).Distinct().ToArray();
+        var models=new[]{panel.VillaModel,panel.SatisModel,panel.SeoModel}.Where(AiTarife.GecerliModel).Distinct().ToArray();
         return Ok(new {
             ay=Donem(selected),buAy=Donem(current),bugun=now.Day,gunSayisi=DateTime.DaysInMonth(selected.Year,selected.Month),
             satirlar=rows,modeller=models,

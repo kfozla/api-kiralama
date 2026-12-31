@@ -75,6 +75,14 @@ public class AppDbContext:DbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+
+        modelBuilder.Entity<EmlakSeo>().ToTable("EmlakSeo").HasIndex(x=>x.Slug).IsUnique();
+        modelBuilder.Entity<Emlak>().HasOne(e=>e.SeoKaydi).WithOne()
+            .HasForeignKey<EmlakSeo>(s=>s.EmlakId);
+        modelBuilder.Entity<SeoAdres>().ToTable("SeoAdresleri");
+        modelBuilder.Entity<EmlakSeo>().HasMany(s=>s.Adresler).WithOne().HasForeignKey(a=>a.EmlakId);
+        modelBuilder.Entity<EmlakSeo>().HasOne<EmlakFotograf>().WithMany()
+            .HasForeignKey(x=>x.OgFotografId).OnDelete(DeleteBehavior.SetNull);
         modelBuilder.Entity<AiButce>().ToTable("AiButce").HasData(new AiButce { Id = 1 });
         modelBuilder.Entity<AiKullanim>().ToTable("AiKullanimlar");
         api_kiralama.Services.Fatura.FaturaModel.Kur(modelBuilder);

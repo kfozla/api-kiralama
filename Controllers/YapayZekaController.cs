@@ -70,6 +70,7 @@ public sealed class YapayZekaController(AiPanel panel, AppDbContext db, IHttpCli
         {
             Model = d.Tercih.Model.Trim(),
             VillaModel = AiPanel.Temiz(d.Tercih.VillaModel),
+            SeoModel = AiPanel.Temiz(d.Tercih.SeoModel),
             SatisModel = AiPanel.Temiz(d.Tercih.SatisModel),
             Site = AiPanel.Temiz(d.Tercih.Site)?.TrimEnd('/')
         };
@@ -102,7 +103,7 @@ public sealed class YapayZekaController(AiPanel panel, AppDbContext db, IHttpCli
                     mime.GetString() != "application/vnd.google-apps.folder") return Hata("Paylaşılan adres bir klasör olmalı.");
                 return Ok(new { message = "Drive klasörüne erişim doğrulandı. Fotoğraf aktarılmadı." });
             }
-            var models = new[] { t.Model, t.VillaModel ?? t.Model, t.SatisModel ?? t.Model }.Distinct().ToArray();
+            var models = new[] { t.Model, t.VillaModel ?? t.Model, t.SeoModel ?? t.Model, t.SatisModel ?? t.Model }.Distinct().ToArray();
             if (!models.All(GecerliModel)) return Hata("Geçerli OpenAI model kimliği girin.");
             if (tip == "openai")
             {

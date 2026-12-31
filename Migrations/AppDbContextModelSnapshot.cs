@@ -883,6 +883,103 @@ namespace api_kiralama.Migrations
                     b.ToTable("EmlakSahipleri");
                 });
 
+            modelBuilder.Entity("api_kiralama.Models.EmlakSeo", b =>
+                {
+                    b.Property<int>("EmlakId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Aciklama")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<string>("Baslik")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)");
+
+                    b.Property<bool>("BuyukOnizleme")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("Canonical")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("varchar(1024)");
+
+                    b.Property<bool>("GorselIndeks")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("H1")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)");
+
+                    b.Property<string>("Icerik")
+                        .IsRequired()
+                        .HasMaxLength(100000)
+                        .HasColumnType("longtext");
+
+                    b.Property<bool>("Indeks")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("Kelimeler")
+                        .IsRequired()
+                        .HasMaxLength(1200)
+                        .HasColumnType("varchar(1200)");
+
+                    b.Property<string>("Odak")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<string>("OgAciklama")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<string>("OgBaslik")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)");
+
+                    b.Property<int?>("OgFotografId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Ozet")
+                        .IsRequired()
+                        .HasMaxLength(700)
+                        .HasColumnType("varchar(700)");
+
+                    b.Property<bool>("Sitemap")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("Slug")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("varchar(160)");
+
+                    b.Property<Guid>("Surum")
+                        .IsConcurrencyToken()
+                        .HasColumnType("char(36)");
+
+                    b.Property<bool>("Takip")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("TwitterCard")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)");
+
+                    b.HasKey("EmlakId");
+
+                    b.HasIndex("OgFotografId");
+
+                    b.HasIndex("Slug")
+                        .IsUnique();
+
+                    b.ToTable("EmlakSeo", (string)null);
+                });
+
             modelBuilder.Entity("api_kiralama.Models.Gider", b =>
                 {
                     b.Property<int>("Id")
@@ -1523,6 +1620,22 @@ namespace api_kiralama.Migrations
                         .IsUnique();
 
                     b.ToTable("SayfaIcerikleri");
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.SeoAdres", b =>
+                {
+                    b.Property<string>("Slug")
+                        .HasMaxLength(160)
+                        .HasColumnType("varchar(160)");
+
+                    b.Property<int>("EmlakId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Slug");
+
+                    b.HasIndex("EmlakId");
+
+                    b.ToTable("SeoAdresleri", (string)null);
                 });
 
             modelBuilder.Entity("api_kiralama.Models.SikcaSorulanSoru", b =>
@@ -2340,6 +2453,20 @@ namespace api_kiralama.Migrations
                     b.Navigation("EmlakPaylasim");
                 });
 
+            modelBuilder.Entity("api_kiralama.Models.EmlakSeo", b =>
+                {
+                    b.HasOne("api_kiralama.Models.Emlak", null)
+                        .WithOne("SeoKaydi")
+                        .HasForeignKey("api_kiralama.Models.EmlakSeo", "EmlakId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("api_kiralama.Models.EmlakFotograf", null)
+                        .WithMany()
+                        .HasForeignKey("OgFotografId")
+                        .OnDelete(DeleteBehavior.SetNull);
+                });
+
             modelBuilder.Entity("api_kiralama.Models.Gider", b =>
                 {
                     b.HasOne("api_kiralama.Models.Emlak", "Emlak")
@@ -2390,6 +2517,15 @@ namespace api_kiralama.Migrations
                         .IsRequired();
 
                     b.Navigation("SabitGider");
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.SeoAdres", b =>
+                {
+                    b.HasOne("api_kiralama.Models.EmlakSeo", null)
+                        .WithMany("Adresler")
+                        .HasForeignKey("EmlakId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("api_kiralama.Models.WhatsAppConversation", b =>
@@ -2447,6 +2583,11 @@ namespace api_kiralama.Migrations
                     b.Navigation("Emlaklar");
                 });
 
+            modelBuilder.Entity("api_kiralama.Models.Emlak", b =>
+                {
+                    b.Navigation("SeoKaydi");
+                });
+
             modelBuilder.Entity("api_kiralama.Models.EmlakPaylasim", b =>
                 {
                     b.Navigation("Items");
@@ -2455,6 +2596,11 @@ namespace api_kiralama.Migrations
             modelBuilder.Entity("api_kiralama.Models.EmlakSahibi", b =>
                 {
                     b.Navigation("Emlaklar");
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.EmlakSeo", b =>
+                {
+                    b.Navigation("Adresler");
                 });
 
             modelBuilder.Entity("api_kiralama.Models.InstagramAccount", b =>

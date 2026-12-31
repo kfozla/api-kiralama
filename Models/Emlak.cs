@@ -4,6 +4,8 @@ namespace api_kiralama.Models;
 
 public class Emlak
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public EmlakSeo? SeoKaydi { get; set; }
     public int Id { get; set; }
 
     [MaxLength(2048)]
