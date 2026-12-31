@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.RateLimiting;
 
 using Amazon;
@@ -91,7 +92,12 @@ public class Program
         builder.Services.AddSingleton<IAmazonS3>(_ =>
             new AmazonS3Client(RegionEndpoint.EUNorth1));
 
-        builder.Services.AddAuthorization();
+        builder.Services.AddAuthorization(options =>
+        {
+            options.FallbackPolicy = new AuthorizationPolicyBuilder()
+                .RequireAuthenticatedUser()
+                .Build();
+        });
 
         builder.Services.AddScoped<EmlakFotografS3Service>();
         builder.Services.AddScoped<EmlakOzellikS3Service>();

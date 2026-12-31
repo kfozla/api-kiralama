@@ -1,12 +1,14 @@
 using api_kiralama.Models;
 using api_kiralama.Dtos;
 using api_kiralama.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace api_kiralama.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[Authorize]
 public class RezervasyonController : ControllerBase
 {
     private readonly RezervasyonService _service;

@@ -9,6 +9,7 @@ namespace api_kiralama.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[Authorize]
 public class BankaHesabiController : ControllerBase
 {
     private readonly BankaHesabiS3Service _service;

@@ -81,7 +81,10 @@ public class AnasayfaBolumRepository
 
         return await _context.Emlaklar
             .AsNoTracking()
-            .Where(x => ids.Contains(x.Id) && !x.IsDeleted &&!x.Yayinda)
+            .Where(x =>
+                ids.Contains(x.Id) &&
+                !x.IsDeleted &&
+                x.Yayinda)
             .ToListAsync();
     }
 
