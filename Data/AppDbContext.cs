@@ -76,6 +76,7 @@ public class AppDbContext:DbContext
     {
         base.OnModelCreating(modelBuilder);
 
+        EmlakTanim.Configure(modelBuilder);
         modelBuilder.Entity<EmlakSeo>().ToTable("EmlakSeo").HasIndex(x=>x.Slug).IsUnique();
         modelBuilder.Entity<Emlak>().HasOne(e=>e.SeoKaydi).WithOne()
             .HasForeignKey<EmlakSeo>(s=>s.EmlakId);

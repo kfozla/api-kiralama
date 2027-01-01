@@ -47,7 +47,7 @@ public class EmlakOzellikS3Service
     }
 
     public async Task<List<EmlakOzellik>> GetByKategoriAsync(
-        OzellikKategori kategori)
+        int kategori)
     {
         return await _repository.GetByKategoriAsync(kategori);
     }
@@ -61,6 +61,8 @@ public class EmlakOzellikS3Service
             throw new ArgumentException(
                 "Özellik adı boş olamaz.");
 
+        if (!await _repository.GrupVar(request.Kategori))
+            throw new ArgumentException("Özellik grubu bulunamadı.");
         bool exists = await _repository.ExistsAsync(
             ad, request.Kategori);
 
@@ -92,6 +94,8 @@ public class EmlakOzellikS3Service
             throw new ArgumentException(
                 "Özellik adı boş olamaz.");
 
+        if (!await _repository.GrupVar(request.Kategori))
+            throw new ArgumentException("Özellik grubu bulunamadı.");
         bool exists = await _repository.ExistsAsync(
             ad, request.Kategori, id);
 

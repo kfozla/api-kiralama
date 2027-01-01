@@ -114,6 +114,8 @@ public class BolgeService
             throw new InvalidOperationException(
                 "Bu bölgeye bağlı emlaklar bulunduğu için silinemez.");
 
+        if (await _repository.HasYerAsync(id))
+            throw new InvalidOperationException("Bu bölgeye bağlı çevre yerleri var. Önce bağlı yerleri taşıyın.");
         await _repository.DeleteAsync(bolge);
 
         return true;

@@ -13,22 +13,24 @@ public class EmlakOzellikRepository
         _context = context;
     }
 
+    public Task<bool> GrupVar(int id) => _context.Set<OzellikGrubu>().AnyAsync(x=>x.Id==id);
+
     public async Task<List<EmlakOzellik>> GetAllAsync()
     {
-        return await _context.EmlakOzellikleri
+        return await _context.EmlakOzellikleri.Include(x=>x.Grup)
             .AsNoTracking()
             .ToListAsync();
     }
 
     public async Task<EmlakOzellik?> GetByIdAsync(int id)
     {
-        return await _context.EmlakOzellikleri
+        return await _context.EmlakOzellikleri.Include(x=>x.Grup)
             .FirstOrDefaultAsync(x => x.Id == id);
     }
     
     public async Task<EmlakOzellik?> GetByIdForLogoAsync(int id)
     {
-        return await _context.EmlakOzellikleri
+        return await _context.EmlakOzellikleri.Include(x=>x.Grup)
             .FirstOrDefaultAsync(x => x.Id == id);
     }
 
@@ -38,9 +40,9 @@ public class EmlakOzellikRepository
     }
 
     public async Task<List<EmlakOzellik>> GetByKategoriAsync(
-        OzellikKategori kategori)
+        int kategori)
     {
-        return await _context.EmlakOzellikleri
+        return await _context.EmlakOzellikleri.Include(x=>x.Grup)
             .Where(x => x.Kategori == kategori)
             .AsNoTracking()
             .ToListAsync();
@@ -49,17 +51,17 @@ public class EmlakOzellikRepository
     public async Task<List<EmlakOzellik>> GetByIdsAsync(
         List<int> ids)
     {
-        return await _context.EmlakOzellikleri
+        return await _context.EmlakOzellikleri.Include(x=>x.Grup)
             .Where(x => ids.Contains(x.Id))
             .ToListAsync();
     }
 
     public async Task<bool> ExistsAsync(
         string ozellikAdi,
-        OzellikKategori kategori,
+        int kategori,
         int? excludeId = null)
     {
-        return await _context.EmlakOzellikleri
+        return await _context.EmlakOzellikleri.Include(x=>x.Grup)
             .AnyAsync(x =>
                 x.OzellikAdi == ozellikAdi &&
                 x.Kategori == kategori &&
@@ -68,6 +70,8 @@ public class EmlakOzellikRepository
 
     public async Task<EmlakOzellik> AddAsync(EmlakOzellik ozellik)
     {
+        ozellik.Grup = await _context.Set<OzellikGrubu>().FindAsync(ozellik.Kategori)
+            ?? throw new ArgumentException("Özellik grubu bulunamadı.");
         await _context.EmlakOzellikleri.AddAsync(ozellik);
         await _context.SaveChangesAsync();
 

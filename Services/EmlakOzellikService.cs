@@ -26,7 +26,7 @@ public class EmlakOzellikService
     }
 
     public async Task<List<EmlakOzellik>> GetByKategoriAsync(
-        OzellikKategori kategori)
+        int kategori)
     {
         return await _repository.GetByKategoriAsync(kategori);
     }
@@ -39,6 +39,8 @@ public class EmlakOzellikService
         if (string.IsNullOrWhiteSpace(ad))
             throw new ArgumentException("Özellik adı boş olamaz.");
 
+        if (!await _repository.GrupVar(request.Kategori))
+            throw new ArgumentException("Özellik grubu bulunamadı.");
         bool exists = await _repository.ExistsAsync(
             ad, request.Kategori);
 
@@ -68,6 +70,8 @@ public class EmlakOzellikService
         if (string.IsNullOrWhiteSpace(ad))
             throw new ArgumentException("Özellik adı boş olamaz.");
 
+        if (!await _repository.GrupVar(request.Kategori))
+            throw new ArgumentException("Özellik grubu bulunamadı.");
         bool exists = await _repository.ExistsAsync(
             ad, request.Kategori, id);
 

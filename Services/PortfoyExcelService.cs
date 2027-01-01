@@ -189,6 +189,7 @@ public sealed class PortfoyExcelService
             villa.IsDeleted = false;
             villa.DeletedAt = null;
         }
+        await EmlakTanimService.Varsayilanlar(_db, toCreate, ct);
         await Seo.SeoService.Initialize(_db, toCreate, ct);
         _db.Set<Emlak>().AddRange(toCreate);
         await _db.SaveChangesAsync(ct);

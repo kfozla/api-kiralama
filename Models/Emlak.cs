@@ -6,6 +6,8 @@ public class Emlak
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public EmlakSeo? SeoKaydi { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public List<VillaTercih> Tercihler {get;set;} = new();
     public int Id { get; set; }
 
     [MaxLength(2048)]

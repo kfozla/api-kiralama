@@ -66,6 +66,8 @@ public class BolgeRepository
             .AnyAsync(b => b.ParentBolgeId == id);
     }
 
+    public Task<bool> HasYerAsync(int id) => _context.Set<CevreYeri>().AnyAsync(x=>x.BolgeId==id);
+
     public async Task<bool> HasEmlakAsync(int id)
     {
         return await _context.Emlaklar

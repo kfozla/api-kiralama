@@ -37,6 +37,7 @@ public class EmlakRepository
     public async Task<Emlak?> GetByIdAsync(int id)
     {
         return await ActiveEmlaklar()
+            .Include(e => e.Tercihler)
             .Include(e => e.SeoKaydi)
             .Include(e => e.EmlakOzellikleri)
             .Include(e => e.OneCıkanOzellikler)

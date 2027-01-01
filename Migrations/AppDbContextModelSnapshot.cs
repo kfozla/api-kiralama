@@ -422,6 +422,44 @@ namespace api_kiralama.Migrations
                     b.ToTable("Bolgeler");
                 });
 
+            modelBuilder.Entity("api_kiralama.Models.CevreYeri", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Ad")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
+                    b.Property<bool>("Aktif")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<int>("BolgeId")
+                        .HasColumnType("int");
+
+                    b.Property<double>("Latitude")
+                        .HasColumnType("double");
+
+                    b.Property<double>("Longitude")
+                        .HasColumnType("double");
+
+                    b.Property<int>("TanimId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BolgeId");
+
+                    b.HasIndex("TanimId", "BolgeId", "Ad")
+                        .IsUnique();
+
+                    b.ToTable("CevreYeri");
+                });
+
             modelBuilder.Entity("api_kiralama.Models.Emlak", b =>
                 {
                     b.Property<int>("Id")
@@ -776,6 +814,8 @@ namespace api_kiralama.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("Kategori");
+
                     b.HasIndex("OzellikAdi", "Kategori")
                         .IsUnique();
 
@@ -978,6 +1018,386 @@ namespace api_kiralama.Migrations
                         .IsUnique();
 
                     b.ToTable("EmlakSeo", (string)null);
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.EmlakTanim", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Aciklama")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("varchar(400)");
+
+                    b.Property<string>("Ad")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<int>("Adet")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("Aktif")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("Durum")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)");
+
+                    b.Property<bool>("Goster")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("Ikon")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("varchar(40)");
+
+                    b.Property<int>("Sira")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Tur")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("varchar(12)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Tur", "Ad")
+                        .IsUnique();
+
+                    b.ToTable("EmlakTanim");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Aciklama = "",
+                            Ad = "Plaj",
+                            Adet = 3,
+                            Aktif = true,
+                            Durum = "",
+                            Goster = false,
+                            Ikon = "Waves",
+                            Sira = 10,
+                            Tur = "mesafe"
+                        },
+                        new
+                        {
+                            Id = 2,
+                            Aciklama = "",
+                            Ad = "Market",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "",
+                            Goster = false,
+                            Ikon = "ShoppingCart",
+                            Sira = 20,
+                            Tur = "mesafe"
+                        },
+                        new
+                        {
+                            Id = 3,
+                            Aciklama = "",
+                            Ad = "Restoran",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "",
+                            Goster = false,
+                            Ikon = "Utensils",
+                            Sira = 30,
+                            Tur = "mesafe"
+                        },
+                        new
+                        {
+                            Id = 4,
+                            Aciklama = "",
+                            Ad = "Havalimanı",
+                            Adet = 2,
+                            Aktif = true,
+                            Durum = "",
+                            Goster = false,
+                            Ikon = "Plane",
+                            Sira = 40,
+                            Tur = "mesafe"
+                        },
+                        new
+                        {
+                            Id = 5,
+                            Aciklama = "",
+                            Ad = "Hastane",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "",
+                            Goster = false,
+                            Ikon = "Hospital",
+                            Sira = 50,
+                            Tur = "mesafe"
+                        },
+                        new
+                        {
+                            Id = 6,
+                            Aciklama = "",
+                            Ad = "Eczane",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "",
+                            Goster = false,
+                            Ikon = "Pill",
+                            Sira = 60,
+                            Tur = "mesafe"
+                        },
+                        new
+                        {
+                            Id = 7,
+                            Aciklama = "",
+                            Ad = "Şehir merkezi",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "",
+                            Goster = false,
+                            Ikon = "Building2",
+                            Sira = 70,
+                            Tur = "mesafe"
+                        },
+                        new
+                        {
+                            Id = 8,
+                            Aciklama = "",
+                            Ad = "Otogar",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "",
+                            Goster = false,
+                            Ikon = "Bus",
+                            Sira = 80,
+                            Tur = "mesafe"
+                        },
+                        new
+                        {
+                            Id = 11,
+                            Aciklama = "",
+                            Ad = "Sigara",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "yasak",
+                            Goster = true,
+                            Ikon = "CigaretteOff",
+                            Sira = 110,
+                            Tur = "kural"
+                        },
+                        new
+                        {
+                            Id = 12,
+                            Aciklama = "",
+                            Ad = "Evcil hayvan",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "yasak",
+                            Goster = true,
+                            Ikon = "PawPrint",
+                            Sira = 120,
+                            Tur = "kural"
+                        },
+                        new
+                        {
+                            Id = 13,
+                            Aciklama = "",
+                            Ad = "Parti ve etkinlik",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "yasak",
+                            Goster = true,
+                            Ikon = "PartyPopper",
+                            Sira = 130,
+                            Tur = "kural"
+                        },
+                        new
+                        {
+                            Id = 14,
+                            Aciklama = "",
+                            Ad = "Bebek",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "izinli",
+                            Goster = true,
+                            Ikon = "Baby",
+                            Sira = 140,
+                            Tur = "kural"
+                        },
+                        new
+                        {
+                            Id = 15,
+                            Aciklama = "",
+                            Ad = "Çocuk",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "izinli",
+                            Goster = true,
+                            Ikon = "Users",
+                            Sira = 150,
+                            Tur = "kural"
+                        },
+                        new
+                        {
+                            Id = 16,
+                            Aciklama = "",
+                            Ad = "Ekstra misafir",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "kosullu",
+                            Goster = true,
+                            Ikon = "UserPlus",
+                            Sira = 160,
+                            Tur = "kural"
+                        },
+                        new
+                        {
+                            Id = 17,
+                            Aciklama = "",
+                            Ad = "Yüksek sesli müzik",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "yasak",
+                            Goster = false,
+                            Ikon = "Music",
+                            Sira = 170,
+                            Tur = "kural"
+                        },
+                        new
+                        {
+                            Id = 21,
+                            Aciklama = "",
+                            Ad = "Elektrik",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "dahil",
+                            Goster = true,
+                            Ikon = "Zap",
+                            Sira = 210,
+                            Tur = "hizmet"
+                        },
+                        new
+                        {
+                            Id = 22,
+                            Aciklama = "",
+                            Ad = "Su",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "dahil",
+                            Goster = true,
+                            Ikon = "Droplets",
+                            Sira = 220,
+                            Tur = "hizmet"
+                        },
+                        new
+                        {
+                            Id = 23,
+                            Aciklama = "",
+                            Ad = "İnternet",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "dahil",
+                            Goster = true,
+                            Ikon = "Wifi",
+                            Sira = 230,
+                            Tur = "hizmet"
+                        },
+                        new
+                        {
+                            Id = 24,
+                            Aciklama = "",
+                            Ad = "Havuz bakımı",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "dahil",
+                            Goster = true,
+                            Ikon = "Waves",
+                            Sira = 240,
+                            Tur = "hizmet"
+                        },
+                        new
+                        {
+                            Id = 25,
+                            Aciklama = "",
+                            Ad = "Bahçe bakımı",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "dahil",
+                            Goster = true,
+                            Ikon = "Trees",
+                            Sira = 250,
+                            Tur = "hizmet"
+                        },
+                        new
+                        {
+                            Id = 26,
+                            Aciklama = "",
+                            Ad = "Nevresim",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "dahil",
+                            Goster = true,
+                            Ikon = "BedDouble",
+                            Sira = 260,
+                            Tur = "hizmet"
+                        },
+                        new
+                        {
+                            Id = 27,
+                            Aciklama = "",
+                            Ad = "Havlu",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "dahil",
+                            Goster = true,
+                            Ikon = "Shirt",
+                            Sira = 270,
+                            Tur = "hizmet"
+                        },
+                        new
+                        {
+                            Id = 28,
+                            Aciklama = "",
+                            Ad = "Havuz ısıtma",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "ek",
+                            Goster = false,
+                            Ikon = "Flame",
+                            Sira = 280,
+                            Tur = "hizmet"
+                        },
+                        new
+                        {
+                            Id = 29,
+                            Aciklama = "",
+                            Ad = "Havalimanı transferi",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "ek",
+                            Goster = false,
+                            Ikon = "Car",
+                            Sira = 290,
+                            Tur = "hizmet"
+                        },
+                        new
+                        {
+                            Id = 30,
+                            Aciklama = "",
+                            Ad = "Kahvaltı",
+                            Adet = 1,
+                            Aktif = true,
+                            Durum = "haric",
+                            Goster = false,
+                            Ikon = "Coffee",
+                            Sira = 300,
+                            Tur = "hizmet"
+                        });
                 });
 
             modelBuilder.Entity("api_kiralama.Models.Gider", b =>
@@ -1372,6 +1792,46 @@ namespace api_kiralama.Migrations
                     b.HasIndex("OlusturulmaTarihiUtc");
 
                     b.ToTable("OlusturulanRaporlar", (string)null);
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.OzellikGrubu", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Ad")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("varchar(80)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Ad")
+                        .IsUnique();
+
+                    b.ToTable("OzellikGrubu");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 0,
+                            Ad = "Genel"
+                        },
+                        new
+                        {
+                            Id = 1,
+                            Ad = "Mutfak"
+                        },
+                        new
+                        {
+                            Id = 2,
+                            Ad = "Salon"
+                        },
+                        new
+                        {
+                            Id = 3,
+                            Ad = "Havuz ve Bahçe"
+                        });
                 });
 
             modelBuilder.Entity("api_kiralama.Models.RefreshToken", b =>
@@ -1839,6 +2299,31 @@ namespace api_kiralama.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("Users");
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.VillaTercih", b =>
+                {
+                    b.Property<int>("EmlakId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("TanimId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Aciklama")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("varchar(400)");
+
+                    b.Property<string>("Durum")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)");
+
+                    b.HasKey("EmlakId", "TanimId");
+
+                    b.HasIndex("TanimId");
+
+                    b.ToTable("VillaTercih");
                 });
 
             modelBuilder.Entity("api_kiralama.Models.WhatsAppAccount", b =>
@@ -2328,6 +2813,21 @@ namespace api_kiralama.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
+            modelBuilder.Entity("api_kiralama.Models.CevreYeri", b =>
+                {
+                    b.HasOne("api_kiralama.Models.Bolge", null)
+                        .WithMany()
+                        .HasForeignKey("BolgeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("api_kiralama.Models.EmlakTanim", null)
+                        .WithMany()
+                        .HasForeignKey("TanimId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("api_kiralama.Models.Emlak", b =>
                 {
                     b.HasOne("api_kiralama.Models.Bolge", null)
@@ -2434,6 +2934,17 @@ namespace api_kiralama.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("api_kiralama.Models.EmlakOzellik", b =>
+                {
+                    b.HasOne("api_kiralama.Models.OzellikGrubu", "Grup")
+                        .WithMany()
+                        .HasForeignKey("Kategori")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Grup");
+                });
+
             modelBuilder.Entity("api_kiralama.Models.EmlakPaylasimItem", b =>
                 {
                     b.HasOne("api_kiralama.Models.Emlak", "Emlak")
@@ -2528,6 +3039,21 @@ namespace api_kiralama.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("api_kiralama.Models.VillaTercih", b =>
+                {
+                    b.HasOne("api_kiralama.Models.Emlak", null)
+                        .WithMany("Tercihler")
+                        .HasForeignKey("EmlakId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("api_kiralama.Models.EmlakTanim", null)
+                        .WithMany()
+                        .HasForeignKey("TanimId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("api_kiralama.Models.WhatsAppConversation", b =>
                 {
                     b.HasOne("api_kiralama.Models.WhatsAppAccount", "WhatsAppAccount")
@@ -2586,6 +3112,8 @@ namespace api_kiralama.Migrations
             modelBuilder.Entity("api_kiralama.Models.Emlak", b =>
                 {
                     b.Navigation("SeoKaydi");
+
+                    b.Navigation("Tercihler");
                 });
 
             modelBuilder.Entity("api_kiralama.Models.EmlakPaylasim", b =>

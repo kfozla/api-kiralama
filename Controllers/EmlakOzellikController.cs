@@ -39,12 +39,19 @@ public class EmlakOzellikController : ControllerBase
 
     [HttpGet("kategori/{kategori}")]
     public async Task<IActionResult> GetByKategori(
-        OzellikKategori kategori)
+        string kategori)
     {
-        if (!Enum.IsDefined(typeof(OzellikKategori), kategori))
+        // Eski istemcilerin kullandığı enum adlarını da destekle.
+        if (!int.TryParse(kategori, out var id))
+        {
+            if (!Enum.TryParse<OzellikKategori>(kategori,true,out var eski) || !Enum.IsDefined(eski))
+                return BadRequest("Geçersiz kategori.");
+            id=(int)eski;
+        }
+        if (id < 0)
             return BadRequest("Geçersiz kategori.");
 
-        var result = await _service.GetByKategoriAsync(kategori);
+        var result = await _service.GetByKategoriAsync(id);
 
         return Ok(result.Select(ToResponse));
     }
@@ -122,6 +129,7 @@ public class EmlakOzellikController : ControllerBase
             ozellik.Id,
             ozellik.OzellikAdi,
             ozellik.Kategori,
+            GrupAdi = ozellik.Grup?.Ad,
             //ozellik.LogoUrl
             LogoUrl = _service.GetLogoUrl(ozellik.LogoUrl)
         };

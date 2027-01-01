@@ -4,6 +4,7 @@ namespace api_kiralama.Dtos;
 
 public class EmlakResponse
 {
+    public List<VillaTercih>? Tercihler {get;set;}
     public SeoForm? Seo { get; set; }
     public int Id { get; set; }
     public int? EmlakSahibiId { get; set; }

@@ -4,7 +4,8 @@ public class EmlakOzellik
 {
     public int Id { get; set; }
     public string OzellikAdi { get; set; } = String.Empty;
-    public OzellikKategori Kategori { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public OzellikGrubu Grup {get;set;} = null!;
+    public int Kategori { get; set; }
     public List<Emlak> Emlaklar { get; set; } = new();
     public string? LogoUrl { get; set; }
 }

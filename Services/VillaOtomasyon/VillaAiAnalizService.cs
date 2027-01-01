@@ -315,10 +315,10 @@ public class VillaAiAnalizService
 
         var featureRows = await _context.EmlakOzellikleri.AsNoTracking()
             .OrderBy(x => x.Id)
-            .Select(x => new { x.Id, x.OzellikAdi, x.Kategori }).ToListAsync(ct);
+            .Select(x => new { x.Id, x.OzellikAdi, Kategori=x.Grup.Ad }).ToListAsync(ct);
 
         var features = featureRows.Select(x =>
-            new OzellikKatalog(x.Id, x.OzellikAdi, x.Kategori.ToString())).ToList();
+            new OzellikKatalog(x.Id, x.OzellikAdi, x.Kategori)).ToList();
 
         if (JsonSerializer.Serialize(regions, JsonOptions).Length +
             JsonSerializer.Serialize(features, JsonOptions).Length > 150_000)

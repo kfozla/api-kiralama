@@ -9,6 +9,6 @@ public class EmlakOzellikRequest
     public string OzellikAdi { get; set; } = string.Empty;
 
     [Required]
-    [EnumDataType(typeof(OzellikKategori))]
-    public OzellikKategori Kategori { get; set; }
+    [Range(0,int.MaxValue)]
+    public int Kategori { get; set; } = -1;
 }

@@ -10,6 +10,7 @@ public class EmlakService
     private readonly HtmlContentService _htmlContentService;
     private readonly EmlakFotografS3Service _fotografS3Service;
 
+    private readonly EmlakTanimService _tanim;
     private readonly Seo.SeoService _seo;
 
     private static async Task SaveAsync(Func<Task> save)
@@ -22,8 +23,9 @@ public class EmlakService
         { throw new ArgumentException("Adres veya kayıt zaten kullanılıyor. Yenileyip tekrar deneyin."); }
     }
 
-    public EmlakService(Seo.SeoService seo, EmlakRepository repository,HtmlContentService htmlContentService, EmlakFotografS3Service fotografS3Service)
+    public EmlakService(EmlakTanimService tanim, Seo.SeoService seo, EmlakRepository repository,HtmlContentService htmlContentService, EmlakFotografS3Service fotografS3Service)
     {
+        _tanim = tanim;
         _seo = seo;
         _repository = repository;
         _htmlContentService = htmlContentService;
@@ -34,6 +36,7 @@ public class EmlakService
     {
         return new EmlakResponse
         {
+            Tercihler = e.SeoKaydi == null && e.Tercihler.Count==0 ? null : e.Tercihler,
             Seo = e.SeoKaydi,
             Id = e.Id,
             EmlakSahibiId = e.EmlakSahibiId,
@@ -168,6 +171,7 @@ public class EmlakService
             IsDeleted = false
         };
 
+        await _tanim.Uygula(emlak,request.Tercihler);
         await _seo.Prepare(emlak, request.Seo);
         await SaveAsync(() => _repository.AddAsync(emlak));
 
@@ -231,6 +235,7 @@ public class EmlakService
                 emlak.OneCıkanOzellikler.Add(ozellik);
         }
 
+        await _tanim.Uygula(emlak,request.Tercihler);
         await _seo.Prepare(emlak, request.Seo);
         await SaveAsync(() => _repository.UpdateAsync());
 
