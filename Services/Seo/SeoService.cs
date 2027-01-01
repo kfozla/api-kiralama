@@ -84,7 +84,9 @@ public sealed class SeoService(AppDbContext db, HtmlContentService html)
         if (row.Surum!=version) throw new ArgumentException("SEO bilgileri değişmiş. Sayfayı yenileyin.");
     }
 
-    private static string Canonical(string? raw)
+    public static bool Ayrilmis(string slug) => Reserved.Contains(slug);
+
+    public static string Canonical(string? raw)
     {
         var value = raw?.Trim() ?? "";
         if (value=="") return "";
@@ -111,12 +113,12 @@ public sealed class SeoService(AppDbContext db, HtmlContentService html)
                 throw new ArgumentException("Bu URL boş, geçersiz veya sistem için ayrılmış.");
             if (row.Slug!=slug)
             {
-                var owner = await db.Set<SeoAdres>().AsNoTracking().Where(a=>a.Slug==slug)
-                    .Select(a=>(int?)a.EmlakId).SingleOrDefaultAsync(ct);
-                if (owner.HasValue && owner!=villa.Id)
-                    throw new ArgumentException("Bu adres başka bir ilanın güncel veya eski adresi. Farklı bir slug girin.");
+                var owner = await db.Set<SeoAdres>().SingleOrDefaultAsync(a=>a.Slug==slug,ct);
+                if (owner!=null && owner.EmlakId!=villa.Id)
+                    throw new ArgumentException("Bu adres başka bir ilanın veya sayfanın güncel ya da eski adresi. Farklı bir slug girin.");
                 if (villa.Id==0) row.Adresler.Clear();
-                if (!owner.HasValue) row.Adresler.Add(new SeoAdres{Slug=slug});
+                if (owner==null) row.Adresler.Add(new SeoAdres{Slug=slug});
+                else owner.Elle=false;
                 row.Slug=slug;
             }
         }

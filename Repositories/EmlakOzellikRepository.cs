@@ -91,8 +91,8 @@ public class EmlakOzellikRepository
 
     public async Task<bool> IsUsedAsync(int ozellikId)
     {
-        return await _context.Emlaklar
-            .AnyAsync(e =>
-                e.EmlakOzellikleri.Any(o => o.Id == ozellikId));
+        return await _context.Emlaklar.AnyAsync(e => e.EmlakOzellikleri.Any(o => o.Id == ozellikId))
+            || (await _context.Set<WebKayit>().AsNoTracking().Where(x=>x.Tur=="kategori" || x.Tur=="liste")
+                .ToListAsync()).Any(x=>x.Oku().Filtre.Ozellikler.Contains(ozellikId));
     }
 }

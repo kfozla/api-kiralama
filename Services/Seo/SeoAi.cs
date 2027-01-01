@@ -82,6 +82,28 @@ public sealed class SeoAi(AppDbContext db, AiPanel panel, AiSayac meter, IHttpCl
             }),
             odak=Plain(facts.Odak,100),kelimeler=Plain(facts.Kelimeler,300)
         };
+        return await Send(data,key,Instructions,"VillaSeo",ct);
+    }
+
+    public async Task<SeoForm> Web(string tur,WebForm f,CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(f.Ad)) throw new ArgumentException("Önce sayfa başlığını girin.");
+        await panel.Yukle(ct);
+        var key=panel.OpenAiKey;
+        if (string.IsNullOrWhiteSpace(key)) throw new ArgumentException("Yapay zekâ ayarlarına OpenAI anahtarı ekleyin.");
+        var data=new {
+            tur, ad=Plain(f.Ad,180),ozet=Plain(f.Ozet,650),icerik=Plain(f.Icerik,2000),
+            ulasim=Plain(f.Ulasim,350),plaj=Plain(f.Plaj,350),gezi=Plain(f.Gezi,350),
+            odak=Plain(f.Seo.Odak,100),kelimeler=Plain(f.Seo.Kelimeler,300),
+            bolgeler=await db.Bolgeler.Where(x=>f.Filtre.Bolgeler.Contains(x.Id)).Select(x=>x.Ad).Take(12).ToListAsync(ct),
+            filtreler=await db.EmlakOzellikleri.Where(x=>f.Filtre.Ozellikler.Contains(x.Id)).Select(x=>x.OzellikAdi).Take(20).ToListAsync(ct)
+        };
+        return await Send(data,key,Instructions.Replace("kiralama ilanı","kiralama sitesindeki belirtilen sayfa")
+            +" Tek bir villa anlatma. Filtrelerin her villada bulunduğunu varsayma.","WebSeo",ct);
+    }
+
+    private async Task<SeoForm> Send(object data,string key,string instructions,string source,CancellationToken ct)
+    {
         var schema=new {type="object",additionalProperties=false,
             properties=Fields.ToDictionary(x=>x,_=>new {type="string"}),required=Fields};
         using var http=factory.CreateClient("VillaOpenAI");
@@ -90,9 +112,9 @@ public sealed class SeoAi(AppDbContext db, AiPanel panel, AiSayac meter, IHttpCl
         request.Content=JsonContent.Create(new {
             model=panel.SeoModel,store=false,max_completion_tokens=3000,
             response_format=new {type="json_schema",json_schema=new {name="villa_seo",strict=true,schema}},
-            messages=new[] {new {role="system",content=Instructions},new {role="user",content=JsonSerializer.Serialize(data)}}
+            messages=new[] {new {role="system",content=instructions},new {role="user",content=JsonSerializer.Serialize(data)}}
         });
-        using var response=await meter.Gonder(http,request,"VillaSeo",ct);
+        using var response=await meter.Gonder(http,request,source,ct);
         response.EnsureSuccessStatusCode();
         return Parse(await response.Content.ReadAsByteArrayAsync(ct),sanitizer);
     }

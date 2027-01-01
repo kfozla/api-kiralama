@@ -116,6 +116,7 @@ public class BolgeService
 
         if (await _repository.HasYerAsync(id))
             throw new InvalidOperationException("Bu bölgeye bağlı çevre yerleri var. Önce bağlı yerleri taşıyın.");
+        if(await _repository.WebBagli(id)) throw new InvalidOperationException("Önce bölge sayfasını ve bağlı liste filtrelerini kaldırın.");
         await _repository.DeleteAsync(bolge);
 
         return true;

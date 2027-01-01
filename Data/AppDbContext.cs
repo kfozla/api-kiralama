@@ -81,7 +81,13 @@ public class AppDbContext:DbContext
         modelBuilder.Entity<Emlak>().HasOne(e=>e.SeoKaydi).WithOne()
             .HasForeignKey<EmlakSeo>(s=>s.EmlakId);
         modelBuilder.Entity<SeoAdres>().ToTable("SeoAdresleri");
-        modelBuilder.Entity<EmlakSeo>().HasMany(s=>s.Adresler).WithOne().HasForeignKey(a=>a.EmlakId);
+        modelBuilder.Entity<EmlakSeo>().HasMany(s=>s.Adresler).WithOne().HasForeignKey(a=>a.EmlakId)
+            .HasConstraintName("FK_SeoAdresleri_VillaSeo").OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<WebKayit>().ToTable("WebKayitlari").HasMany(w=>w.Adresler)
+            .WithOne().HasForeignKey(a=>a.WebId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<WebKayit>().HasOne<Bolge>().WithMany().HasForeignKey(w=>w.BolgeId).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<WebKayit>().HasMany(w=>w.Uyeler).WithOne().HasForeignKey(x=>x.WebId);
+        modelBuilder.Entity<Emlak>().HasMany(v=>v.WebUyelikler).WithOne().HasForeignKey(x=>x.EmlakId);
         modelBuilder.Entity<EmlakSeo>().HasOne<EmlakFotograf>().WithMany()
             .HasForeignKey(x=>x.OgFotografId).OnDelete(DeleteBehavior.SetNull);
         modelBuilder.Entity<AiButce>().ToTable("AiButce").HasData(new AiButce { Id = 1 });

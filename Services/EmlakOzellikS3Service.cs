@@ -122,7 +122,7 @@ public class EmlakOzellikS3Service
 
         if (isUsed)
             throw new InvalidOperationException(
-                "Bu özellik emlaklarda kullanıldığı için silinemez.");
+                "Bu özellik bir emlak veya web sitesi filtresinde kullanıldığı için silinemez.");
 
         string? oldLogoKey = ozellik.LogoUrl;
 

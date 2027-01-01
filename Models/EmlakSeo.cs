@@ -38,5 +38,7 @@ public sealed class EmlakSeo : SeoForm
 public sealed class SeoAdres
 {
     [Key, MaxLength(160)] public string Slug { get; set; } = "";
-    public int EmlakId { get; set; }
+    public int? EmlakId { get; set; }
+    public int? WebId { get; set; }
+    [ConcurrencyCheck] public bool Elle { get; set; }
 }

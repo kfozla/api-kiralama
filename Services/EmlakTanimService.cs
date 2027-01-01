@@ -15,8 +15,9 @@ public sealed class EmlakTanimService(AppDbContext db)
     }
 
     // Gönderilmeyen liste eski istemcilerde kayıtları korur. Boş liste tüm aktif seçimleri kaldırır.
-    public async Task Uygula(Emlak villa, List<TercihGirdi>? values)
+    public async Task Uygula(Emlak villa, List<TercihGirdi>? values, List<KategoriKarar>? kararlar=null)
     {
+        await WebService.Karar(db,villa,kararlar);
         if (values == null)
         {
             if (villa.Id == 0) await Varsayilanlar(db, [villa]);

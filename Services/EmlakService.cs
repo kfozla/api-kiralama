@@ -171,7 +171,7 @@ public class EmlakService
             IsDeleted = false
         };
 
-        await _tanim.Uygula(emlak,request.Tercihler);
+        await _tanim.Uygula(emlak,request.Tercihler,request.KategoriKararlari);
         await _seo.Prepare(emlak, request.Seo);
         await SaveAsync(() => _repository.AddAsync(emlak));
 
@@ -235,7 +235,7 @@ public class EmlakService
                 emlak.OneCıkanOzellikler.Add(ozellik);
         }
 
-        await _tanim.Uygula(emlak,request.Tercihler);
+        await _tanim.Uygula(emlak,request.Tercihler,request.KategoriKararlari);
         await _seo.Prepare(emlak, request.Seo);
         await SaveAsync(() => _repository.UpdateAsync());
 

@@ -2088,12 +2088,21 @@ namespace api_kiralama.Migrations
                         .HasMaxLength(160)
                         .HasColumnType("varchar(160)");
 
-                    b.Property<int>("EmlakId")
+                    b.Property<bool>("Elle")
+                        .IsConcurrencyToken()
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<int?>("EmlakId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("WebId")
                         .HasColumnType("int");
 
                     b.HasKey("Slug");
 
                     b.HasIndex("EmlakId");
+
+                    b.HasIndex("WebId");
 
                     b.ToTable("SeoAdresleri", (string)null);
                 });
@@ -2324,6 +2333,75 @@ namespace api_kiralama.Migrations
                     b.HasIndex("TanimId");
 
                     b.ToTable("VillaTercih");
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.WebKayit", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("BolgeId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("GuncellemeUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid>("Surum")
+                        .IsConcurrencyToken()
+                        .HasColumnType("char(36)");
+
+                    b.Property<string>("Tekil")
+                        .HasMaxLength(190)
+                        .HasColumnType("varchar(190)");
+
+                    b.Property<string>("Tur")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<string>("Veri")
+                        .IsRequired()
+                        .HasColumnType("longtext");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BolgeId");
+
+                    b.HasIndex("Tekil")
+                        .IsUnique();
+
+                    b.HasIndex("Tur");
+
+                    b.ToTable("WebKayitlari", (string)null);
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.WebUyelik", b =>
+                {
+                    b.Property<int>("WebId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("EmlakId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Durum")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)");
+
+                    b.Property<int>("Sira")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("Vitrin")
+                        .HasColumnType("tinyint(1)");
+
+                    b.HasKey("WebId", "EmlakId");
+
+                    b.HasIndex("EmlakId");
+
+                    b.ToTable("WebUyelik");
                 });
 
             modelBuilder.Entity("api_kiralama.Models.WhatsAppAccount", b =>
@@ -3036,7 +3114,12 @@ namespace api_kiralama.Migrations
                         .WithMany("Adresler")
                         .HasForeignKey("EmlakId")
                         .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .HasConstraintName("FK_SeoAdresleri_VillaSeo");
+
+                    b.HasOne("api_kiralama.Models.WebKayit", null)
+                        .WithMany("Adresler")
+                        .HasForeignKey("WebId")
+                        .OnDelete(DeleteBehavior.Cascade);
                 });
 
             modelBuilder.Entity("api_kiralama.Models.VillaTercih", b =>
@@ -3051,6 +3134,29 @@ namespace api_kiralama.Migrations
                         .WithMany()
                         .HasForeignKey("TanimId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.WebKayit", b =>
+                {
+                    b.HasOne("api_kiralama.Models.Bolge", null)
+                        .WithMany()
+                        .HasForeignKey("BolgeId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.WebUyelik", b =>
+                {
+                    b.HasOne("api_kiralama.Models.Emlak", null)
+                        .WithMany("WebUyelikler")
+                        .HasForeignKey("EmlakId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("api_kiralama.Models.WebKayit", null)
+                        .WithMany("Uyeler")
+                        .HasForeignKey("WebId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 
@@ -3114,6 +3220,8 @@ namespace api_kiralama.Migrations
                     b.Navigation("SeoKaydi");
 
                     b.Navigation("Tercihler");
+
+                    b.Navigation("WebUyelikler");
                 });
 
             modelBuilder.Entity("api_kiralama.Models.EmlakPaylasim", b =>
@@ -3144,6 +3252,13 @@ namespace api_kiralama.Migrations
             modelBuilder.Entity("api_kiralama.Models.SabitGider", b =>
                 {
                     b.Navigation("TutarGecmisi");
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.WebKayit", b =>
+                {
+                    b.Navigation("Adresler");
+
+                    b.Navigation("Uyeler");
                 });
 
             modelBuilder.Entity("api_kiralama.Models.WhatsAppConversation", b =>

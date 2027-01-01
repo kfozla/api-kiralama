@@ -108,6 +108,7 @@ public class Program
         builder.Services.AddScoped<EmlakSahibiService>();
         builder.Services.AddScoped<EmlakOzellikService>();
         builder.Services.AddScoped<EmlakTanimService>();
+        builder.Services.AddScoped<WebService>();
         builder.Services.AddScoped<EmlakService>();
         builder.Services.AddScoped<api_kiralama.Services.Seo.SeoService>();
         builder.Services.AddScoped<api_kiralama.Services.Seo.SeoAi>();

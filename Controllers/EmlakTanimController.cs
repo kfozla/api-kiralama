@@ -74,6 +74,8 @@ public sealed class EmlakTanimController(AppDbContext db, EmlakTanimService serv
         {
             var row = await db.Set<EmlakTanim>().FindAsync([item.Id], ct);
             if (row == null || row.Tur != item.Tur) return NotFound();
+            if (!item.Aktif && await WebFiltresi(item.Id,ct))
+                return Conflict(new { message="Önce kategori ve özel liste filtrelerinden bu tanımı kaldırın." });
             db.Entry(row).CurrentValues.SetValues(item);
         }
         return await Save(item, ct);
@@ -95,6 +97,10 @@ public sealed class EmlakTanimController(AppDbContext db, EmlakTanimService serv
     }
     public record YerForm(int Id, [Required, MaxLength(120)] string Ad, int BolgeId, int TanimId, double? Latitude, double? Longitude, bool Aktif);
 
+    private async Task<bool> WebFiltresi(int id,CancellationToken ct) =>
+        (await db.Set<WebKayit>().AsNoTracking().Where(x=>x.Tur=="kategori" || x.Tur=="liste").ToListAsync(ct))
+            .Select(x=>x.Oku().Filtre).Any(f=>f.Kural==id || f.Mesafe==id);
+
     [HttpDelete("{tur}/{id:int}")]
     public async Task<IActionResult> Delete(string tur, int id, CancellationToken ct)
     {
@@ -107,6 +113,7 @@ public sealed class EmlakTanimController(AppDbContext db, EmlakTanimService serv
                 row = await db.Set<OzellikGrubu>().FindAsync([id], ct);
                 break;
             case "tanim":
+                if(await WebFiltresi(id,ct)) return Conflict(new { message="Bu tanım bir web sitesi filtresinde kullanılıyor." });
                 if (await db.Set<VillaTercih>().AnyAsync(t => t.TanimId == id, ct) ||
                    await db.Set<CevreYeri>().AnyAsync(y => y.TanimId == id, ct))
                     return Conflict(new { message = "Kullanılan tanımı silmek yerine pasifleştirebilirsiniz." });

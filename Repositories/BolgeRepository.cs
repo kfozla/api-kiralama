@@ -13,6 +13,10 @@ public class BolgeRepository
         _context = context;
     }
 
+    public async Task<bool> WebBagli(int id) => (await _context.Set<WebKayit>().AsNoTracking()
+        .Where(x=>x.Tur=="bolge" || x.Tur=="kategori" || x.Tur=="blog" || x.Tur=="liste").ToListAsync())
+        .Any(x=>x.BolgeId==id || x.Oku().Filtre.Bolgeler.Contains(id));
+
     public async Task<List<Bolge>> GetAllAsync()
     {
         return await _context.Bolgeler
