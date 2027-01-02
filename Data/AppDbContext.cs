@@ -8,6 +8,7 @@ namespace api_kiralama.Data;
 public class AppDbContext:DbContext
 {
     public AppDbContext(DbContextOptions<AppDbContext> options):base(options){}
+    public DbSet<RezervasyonTalebi> RezervasyonTalepleri => Set<RezervasyonTalebi>();
     public DbSet<User> Users { get; set; }
     public DbSet<RefreshToken> RefreshTokens { get; set; }
     public DbSet<Emlak> Emlaklar { get; set; }
@@ -75,6 +76,10 @@ public class AppDbContext:DbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.Entity<RezervasyonTalebi>().HasOne<Emlak>().WithMany()
+            .HasForeignKey(t => t.EmlakId).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<RezervasyonTalebi>().HasOne<Rezervasyon>().WithMany()
+            .HasForeignKey(t => t.RezervasyonId).OnDelete(DeleteBehavior.SetNull);
 
         EmlakTanim.Configure(modelBuilder);
         modelBuilder.Entity<EmlakSeo>().ToTable("EmlakSeo").HasIndex(x=>x.Slug).IsUnique();

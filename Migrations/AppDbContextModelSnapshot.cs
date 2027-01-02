@@ -1982,6 +1982,110 @@ namespace api_kiralama.Migrations
                     b.ToTable("Rezervasyonlar");
                 });
 
+            modelBuilder.Entity("api_kiralama.Models.RezervasyonTalebi", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Ad")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("varchar(80)");
+
+                    b.Property<DateTime>("AydinlatmaOkunduUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateOnly>("Cikis")
+                        .HasColumnType("date");
+
+                    b.Property<decimal>("Depozito")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("Durum")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)");
+
+                    b.Property<string>("Email")
+                        .HasMaxLength(254)
+                        .HasColumnType("varchar(254)");
+
+                    b.Property<int>("EmlakId")
+                        .HasColumnType("int");
+
+                    b.Property<DateOnly>("Giris")
+                        .HasColumnType("date");
+
+                    b.Property<DateTime?>("IslemUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid>("IstekId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<int>("Kisi")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Kod")
+                        .IsRequired()
+                        .HasMaxLength(15)
+                        .HasColumnType("varchar(15)");
+
+                    b.Property<decimal>("Konaklama")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("Not")
+                        .HasMaxLength(1000)
+                        .HasColumnType("varchar(1000)");
+
+                    b.Property<DateTime>("OlusturmaUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int?>("RezervasyonId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Soyad")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("varchar(80)");
+
+                    b.Property<string>("Telefon")
+                        .IsRequired()
+                        .HasMaxLength(18)
+                        .HasColumnType("varchar(18)");
+
+                    b.Property<decimal>("Temizlik")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("Villa")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmlakId");
+
+                    b.HasIndex("IstekId")
+                        .IsUnique();
+
+                    b.HasIndex("Kod")
+                        .IsUnique();
+
+                    b.HasIndex("RezervasyonId")
+                        .IsUnique();
+
+                    b.HasIndex("Durum", "Id");
+
+                    b.ToTable("RezervasyonTalepleri");
+                });
+
             modelBuilder.Entity("api_kiralama.Models.SabitGider", b =>
                 {
                     b.Property<int>("Id")
@@ -3095,6 +3199,20 @@ namespace api_kiralama.Migrations
                         .HasForeignKey("EmlakId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("api_kiralama.Models.RezervasyonTalebi", b =>
+                {
+                    b.HasOne("api_kiralama.Models.Emlak", null)
+                        .WithMany()
+                        .HasForeignKey("EmlakId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("api_kiralama.Models.Rezervasyon", null)
+                        .WithMany()
+                        .HasForeignKey("RezervasyonId")
+                        .OnDelete(DeleteBehavior.SetNull);
                 });
 
             modelBuilder.Entity("api_kiralama.Models.SabitGiderTutarGecmisi", b =>

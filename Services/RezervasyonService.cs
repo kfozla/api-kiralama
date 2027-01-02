@@ -324,6 +324,7 @@ internal async Task<Rezervasyon> KaydiEkleAsync(
 
     var isletmeAyarlari = await _context.IsletmeAyarlari
         .AsNoTracking()
+        .OrderBy(x => x.Id)
         .FirstOrDefaultAsync();
 
     if (isletmeAyarlari == null)
@@ -476,6 +477,7 @@ public async Task<bool> UpdateAsync(
 
     var isletmeAyarlari = await _context.IsletmeAyarlari
         .AsNoTracking()
+        .OrderBy(x => x.Id)
         .FirstOrDefaultAsync();
 
     if (isletmeAyarlari == null)

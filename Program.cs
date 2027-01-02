@@ -68,6 +68,8 @@ public class Program
                 );
             });
 
+            PublicApiLimit.Ekle(options);
+
             options.OnRejected = async (context, cancellationToken) =>
             {
                 context.HttpContext.Response.StatusCode =
@@ -81,7 +83,9 @@ public class Program
                 await context.HttpContext.Response.WriteAsJsonAsync(
                     new
                     {
-                        message = "Çok fazla giriş denemesi. Lütfen biraz sonra tekrar deneyin."
+                        message = context.HttpContext.Request.Path.StartsWithSegments("/api/public")
+                            ? "Çok fazla istek. Lütfen bir dakika sonra yeniden deneyin."
+                            : "Çok fazla giriş denemesi. Lütfen biraz sonra tekrar deneyin."
                     },
                     cancellationToken
                 );
@@ -109,6 +113,8 @@ public class Program
         builder.Services.AddScoped<EmlakOzellikService>();
         builder.Services.AddScoped<EmlakTanimService>();
         builder.Services.AddScoped<WebService>();
+        builder.Services.AddScoped<MusteriKatalog>();
+        builder.Services.AddScoped<TalepService>();
         builder.Services.AddScoped<EmlakService>();
         builder.Services.AddScoped<api_kiralama.Services.Seo.SeoService>();
         builder.Services.AddScoped<api_kiralama.Services.Seo.SeoAi>();
@@ -396,6 +402,20 @@ public class Program
         app.UseHttpsRedirection();
         app.UseStaticFiles();
         app.UseCors("CorsPolicy");
+        // Yalnız açıkça yapılandırılan son proxy'nin eklediği tek IP'ye güven.
+        if (System.Net.IPAddress.TryParse(builder.Configuration["PublicApi:TrustedProxy"], out var proxy))
+        {
+            var forwarded = new ForwardedHeadersOptions
+            {
+                ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor,
+                ForwardLimit = 1
+            };
+            forwarded.KnownNetworks.Clear();
+            forwarded.KnownProxies.Clear();
+            forwarded.KnownProxies.Add(proxy);
+            app.UseWhen(ctx => ctx.Request.Path.StartsWithSegments("/api/public"),
+                branch => branch.UseForwardedHeaders(forwarded));
+        }
         app.UseRateLimiter();
         app.UseAuthentication();
         app.UseAuthorization();

@@ -22,8 +22,9 @@ public sealed class WebEslesme(IEnumerable<Bolge> bolgeler, IEnumerable<CevreYer
 
     public static Task<List<VillaOlcut>> Oku(AppDbContext db, CancellationToken ct) => Sorgu(db).ToListAsync(ct);
 
-    public static IQueryable<VillaOlcut> Sorgu(AppDbContext db) =>
-        db.Emlaklar.AsNoTracking().Where(x => !x.IsDeleted).AsSplitQuery()
+    public static IQueryable<VillaOlcut> Sorgu(AppDbContext db, bool site = false, int? id = null) =>
+        db.Emlaklar.AsNoTracking().Where(x => !x.IsDeleted && (!id.HasValue || x.Id == id) &&
+                (!site || x.Yayinda && x.SeoKaydi != null && x.SeoKaydi.Slug != "")).AsSplitQuery()
             .Select(x => new VillaOlcut(x.Id, x.BolgeId, (int)x.EmlakTipi, x.Kapasite, x.YatakOdasıSayısı,
                 x.Latitude, x.Longitude, x.EmlakOzellikleri.Select(a => a.Id).ToArray(),
                 x.HavuzBilgileri!.Select(h => new HavuzOlcut(h.HavuzTipi, (int)h.HavuzKorunakTipi)).ToArray(),
